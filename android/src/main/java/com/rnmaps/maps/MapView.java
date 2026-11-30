@@ -372,9 +372,14 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
                 }
             }
 
-            // Pause safely if not already paused
+            // Pause safely if not already paused. With no current activity at attach, no lifecycle
+            // observer was added and the map was never created, so pausing it throws.
             if (!paused) {
-                pauseSafely();
+                try {
+                    pauseSafely();
+                } catch (Exception e) {
+                    Log.e("MapView", "Error during pause in onDetachedFromWindow: " + e.getMessage());
+                }
             }
         }
 
