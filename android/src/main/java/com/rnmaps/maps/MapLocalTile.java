@@ -141,7 +141,11 @@ public class MapLocalTile extends MapFeature {
 
     @Override
     public void addToMap(Object map) {
-        this.tileOverlay = ((GoogleMap) map).addTileOverlay(getTileOverlayOptions());
+        // The options are cached on first creation. Sync zIndex, which can change after
+        // mount, so an overlay re-added on reattach uses the current value.
+        TileOverlayOptions options = getTileOverlayOptions();
+        options.zIndex(zIndex);
+        this.tileOverlay = ((GoogleMap) map).addTileOverlay(options);
     }
 
     @Override
