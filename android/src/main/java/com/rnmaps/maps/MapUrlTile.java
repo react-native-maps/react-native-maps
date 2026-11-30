@@ -197,7 +197,12 @@ public class MapUrlTile extends MapFeature {
 
   @Override
   public void addToMap(Object map) {
-    this.tileOverlay = ((GoogleMap) map).addTileOverlay(getTileOverlayOptions());
+    // The options are cached on first creation. Sync the props that can change after
+    // mount, so an overlay re-added on reattach uses the current values.
+    TileOverlayOptions options = getTileOverlayOptions();
+    options.zIndex(zIndex);
+    options.transparency(1 - opacity);
+    this.tileOverlay = ((GoogleMap) map).addTileOverlay(options);
   }
 
   @Override
