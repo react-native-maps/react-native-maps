@@ -4,6 +4,7 @@
 //
 
 #import "AIRMapCircle.h"
+#import "AIRMapSnapshot.h"
 #import <React/UIView+React.h>
 
 
@@ -118,32 +119,8 @@
 
 - (void)drawToSnapshot:(MKMapSnapshot *)snapshot context:(CGContextRef)context
 {
-    if (!self.renderer || self.circle.radius <= 0) return;
-
-    MKMapRect bounds = self.circle.boundingMapRect;
-    MKMapPoint south = MKMapPointMake(bounds.origin.x, MKMapRectGetMaxY(bounds));
-    CGPoint origin = [snapshot pointForCoordinate:MKCoordinateForMapPoint(bounds.origin)];
-    CGPoint bottom = [snapshot pointForCoordinate:MKCoordinateForMapPoint(south)];
-    MKZoomScale scale = (bottom.y - origin.y) / bounds.size.height;
-    if (!isfinite(scale) || scale <= 0) return;
-
-    // Map the renderer's local map points into the north-up region snapshot.
-    CGPoint rendererOrigin = [self.renderer pointForMapPoint:bounds.origin];
-    CGContextSaveGState(context);
-    CGContextTranslateCTM(context, origin.x, origin.y);
-    CGContextScaleCTM(context, scale, scale);
-    CGContextTranslateCTM(context, -rendererOrigin.x, -rendererOrigin.y);
-    MKZoomScale pixelScale = scale * snapshot.image.scale;
-    CGPathRef path = self.renderer.path;
-    if (self.fillColor) {
-        [self.renderer applyFillPropertiesToContext:context atZoomScale:pixelScale];
-        [self.renderer fillPath:path inContext:context];
-    }
-    if (self.strokeColor) {
-        [self.renderer applyStrokePropertiesToContext:context atZoomScale:pixelScale];
-        [self.renderer strokePath:path inContext:context];
-    }
-    CGContextRestoreGState(context);
+    if (self.circle.radius <= 0) return;
+    AIRMapDrawPathToSnapshot(self.renderer, snapshot, context);
 }
 
 @end

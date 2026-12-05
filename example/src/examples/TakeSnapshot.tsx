@@ -8,7 +8,7 @@ import {
   Image,
 } from 'react-native';
 
-import MapView, {Circle, Marker, Polyline} from 'react-native-maps';
+import MapView, {Circle, Marker, Polygon, Polyline} from 'react-native-maps';
 import flagBlueImg from './assets/flag-blue.png';
 import flagPinkImg from './assets/flag-pink.png';
 
@@ -76,6 +76,25 @@ class MarkerTypes extends React.Component<any, any> {
             radius={150}
             fillColor="rgba(40, 160, 100, 0.4)"
             strokeColor="#18794e"
+            strokeWidth={3}
+          />
+          <Polygon
+            coordinates={[
+              {
+                latitude: snapshotCenter.latitude - 0.0018,
+                longitude: snapshotCenter.longitude + 0.002,
+              },
+              {
+                latitude: snapshotCenter.latitude - 0.0028,
+                longitude: snapshotCenter.longitude + 0.0048,
+              },
+              {
+                latitude: snapshotCenter.latitude - 0.004,
+                longitude: snapshotCenter.longitude + 0.0024,
+              },
+            ]}
+            fillColor="rgba(220, 120, 40, 0.5)"
+            strokeColor="#be591a"
             strokeWidth={3}
           />
           <Polyline

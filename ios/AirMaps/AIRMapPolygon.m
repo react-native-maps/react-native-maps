@@ -4,6 +4,7 @@
 //
 
 #import "AIRMapPolygon.h"
+#import "AIRMapSnapshot.h"
 #import <React/UIView+React.h>
 
 
@@ -121,6 +122,14 @@
 - (BOOL)canReplaceMapContent
 {
     return NO;
+}
+
+#pragma mark AIRMapSnapshot implementation
+
+- (void)drawToSnapshot:(MKMapSnapshot *)snapshot context:(CGContextRef)context
+{
+    if (self.polygon.pointCount < 3) return;
+    AIRMapDrawPathToSnapshot(self.renderer, snapshot, context);
 }
 
 @end
