@@ -8,7 +8,7 @@ import {
   Image,
 } from 'react-native';
 
-import MapView, {Marker} from 'react-native-maps';
+import MapView, {Circle, Marker, Polyline} from 'react-native-maps';
 import flagBlueImg from './assets/flag-blue.png';
 import flagPinkImg from './assets/flag-pink.png';
 
@@ -20,6 +20,11 @@ const LONGITUDE = -122.4324;
 const LATITUDE_DELTA = 0.0922;
 const LONGITUDE_DELTA = LATITUDE_DELTA * ASPECT_RATIO;
 const SPACE = 0.01;
+
+const snapshotCenter = {
+  latitude: LATITUDE - SPACE,
+  longitude: LONGITUDE - SPACE,
+};
 
 class MarkerTypes extends React.Component<any, any> {
   map: any;
@@ -36,8 +41,7 @@ class MarkerTypes extends React.Component<any, any> {
         width: 300,
         height: 300,
         region: {
-          latitude: LATITUDE - SPACE,
-          longitude: LONGITUDE - SPACE,
+          ...snapshotCenter,
           latitudeDelta: 0.01,
           longitudeDelta: 0.01 * ASPECT_RATIO,
         },
@@ -67,6 +71,27 @@ class MarkerTypes extends React.Component<any, any> {
             latitudeDelta: LATITUDE_DELTA,
             longitudeDelta: LONGITUDE_DELTA,
           }}>
+          <Circle
+            center={snapshotCenter}
+            radius={150}
+            fillColor="rgba(40, 160, 100, 0.4)"
+            strokeColor="#18794e"
+            strokeWidth={3}
+          />
+          <Polyline
+            coordinates={[
+              {
+                latitude: snapshotCenter.latitude - 0.001,
+                longitude: snapshotCenter.longitude - 0.002,
+              },
+              {
+                latitude: snapshotCenter.latitude + 0.001,
+                longitude: snapshotCenter.longitude + 0.002,
+              },
+            ]}
+            strokeColor="#305ac8"
+            strokeWidth={4}
+          />
           <Marker
             coordinate={{
               latitude: LATITUDE + SPACE,
@@ -77,10 +102,7 @@ class MarkerTypes extends React.Component<any, any> {
             image={flagBlueImg}
           />
           <Marker
-            coordinate={{
-              latitude: LATITUDE - SPACE,
-              longitude: LONGITUDE - SPACE,
-            }}
+            coordinate={snapshotCenter}
             centerOffset={{x: -42, y: -60}}
             anchor={{x: 0.84, y: 1}}
             image={flagPinkImg}
