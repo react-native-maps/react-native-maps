@@ -294,6 +294,16 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
                 if (!paused) {
                     MapView.this.cacheView();
                 }
+                // The new architecture has no shadow node to report the view size, so updateExtraData
+                // is never called there. Apply the camera and padding deferred until the map had a size.
+                int width = right - left;
+                int height = bottom - top;
+                if (map != null && width > 0 && height > 0) {
+                    HashMap<String, Float> size = new HashMap<>();
+                    size.put("width", (float) width);
+                    size.put("height", (float) height);
+                    MapView.this.updateExtraData(size);
+                }
             }
         });
 
