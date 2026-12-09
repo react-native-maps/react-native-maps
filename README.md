@@ -217,7 +217,7 @@ For IOS: configure [App Transport Security](https://developer.apple.com/library/
 
 #### Tile Overlay using local tiles
 
-Tiles can be stored locally within device using xyz tiling scheme and displayed as tile overlay as well. This is usefull especially for offline map usage when tiles are available for selected map region within device storage.
+Tiles can be stored locally within device using xyz tiling scheme and displayed as tile overlay as well. This is useful especially for offline map usage when tiles are available for selected map region within device storage.
 
 ```jsx
 import {LocalTile} from 'react-native-maps';
@@ -520,7 +520,7 @@ Pass an array of coordinates to focus a map region on said coordinates.
 #### My map is blank
 
 - Make sure that you have [properly installed](docs/installation.md) react-native-maps.
-- Check in the logs if there is more informations about the issue.
+- Check in the logs if there is more information about the issue.
 - Try setting the style of the MapView to an absolute position with top, left, right and bottom values set.
 - Make sure you have enabled Google Maps API in [Google developer console](https://console.developers.google.com/apis/library)
 
