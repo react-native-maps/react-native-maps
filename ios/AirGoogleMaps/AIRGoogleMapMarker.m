@@ -390,6 +390,21 @@ CGRect unionRect(CGRect a, CGRect b) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong AIRGoogleMapMarker* strongSelf  = weakSelf;
 
+            if (!strongSelf) return;
+
+            if (!image) {
+                // The load failed. Keep an icon that is already showing, otherwise
+                // drop the empty placeholder so Google falls back to the default pin.
+                if (strongSelf->_iconImageView.image) return;
+                [strongSelf->_iconImageView removeFromSuperview];
+                strongSelf->_iconImageView = nil;
+                if (strongSelf->_iconView.subviews.count == 0) {
+                    strongSelf.realMarker.iconView = nil;
+                    strongSelf->_iconView = nil;
+                }
+                return;
+            }
+
             // TODO(gil): This way allows different image sizes
             if (strongSelf->_iconImageView) [strongSelf->_iconImageView removeFromSuperview];
 
