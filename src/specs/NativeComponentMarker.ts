@@ -10,6 +10,7 @@ import {codegenNativeComponent, codegenNativeCommands} from 'react-native';
 import type {
   Int32,
   Double,
+  Float,
   BubblingEventHandler,
   DirectEventHandler,
   WithDefault,
@@ -182,6 +183,15 @@ export interface MarkerFabricNativeProps extends ViewProps {
    * @platform Android: Supported
    */
   flat?: boolean;
+
+  /**
+   * The rotation of the marker in degrees clockwise from the default position.
+   *
+   * @default 0
+   * @platform iOS: Supported
+   * @platform Android: Supported
+   */
+  rotation?: WithDefault<Float, 0>;
 
   /**
    * The title of the marker.

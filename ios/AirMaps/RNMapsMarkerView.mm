@@ -365,6 +365,10 @@ _view.name = CGPointMake(newViewProps.name.x, newViewProps.name.y); \
     REMAP_MAPVIEW_PROP(draggable)
     REMAP_MAPVIEW_PROP(isPreselected)
 
+    if (oldViewProps.rotation != newViewProps.rotation) {
+        _view.rotation = newViewProps.rotation;
+    }
+
     REMAP_MAPVIEW_COLOR_PROP(pinColor)
 
     REMAP_MAPVIEW_POINT_PROP(calloutOffset)

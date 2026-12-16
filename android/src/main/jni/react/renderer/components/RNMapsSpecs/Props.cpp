@@ -759,6 +759,7 @@ RNMapsMarkerProps::RNMapsMarkerProps(
     description(convertRawProp(context, rawProps, "description", sourceProps.description, {})),
     draggable(convertRawProp(context, rawProps, "draggable", sourceProps.draggable, {false})),
     flat(convertRawProp(context, rawProps, "flat", sourceProps.flat, {false})),
+    rotation(convertRawProp(context, rawProps, "rotation", sourceProps.rotation, {0.0})),
     title(convertRawProp(context, rawProps, "title", sourceProps.title, {})),
     tracksViewChanges(convertRawProp(context, rawProps, "tracksViewChanges", sourceProps.tracksViewChanges, {true})),
     identifier(convertRawProp(context, rawProps, "identifier", sourceProps.identifier, {})),
@@ -823,6 +824,10 @@ folly::dynamic RNMapsMarkerProps::getDiffProps(
     
   if (flat != oldProps->flat) {
     result["flat"] = flat;
+  }
+    
+  if ((rotation != oldProps->rotation) && !(std::isnan(rotation) && std::isnan(oldProps->rotation))) {
+    result["rotation"] = rotation;
   }
     
   if (title != oldProps->title) {

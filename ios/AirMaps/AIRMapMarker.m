@@ -436,6 +436,17 @@ NSInteger const AIR_CALLOUT_OPEN_ZINDEX_BASELINE = 999;
     _useLegacyPinView = value;
 }
 
+- (void)setRotation:(double)rotation
+{
+    _rotation = rotation;
+
+    // MapKit uses a native MKAnnotationView.
+    // Rotate the annotation view itself instead of
+    // transforming the React Native child view.
+    CGFloat radians = rotation * M_PI / 180.0;
+    self.transform = CGAffineTransformMakeRotation(radians);
+}
+
 - (void)animateToCoordinate:(CLLocationCoordinate2D)newCoordinate duration:(NSTimeInterval)duration {
     if (_isAnimating) {
         NSLog(@"Animation already in progress. Rejecting new animation request.");

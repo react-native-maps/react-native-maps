@@ -1905,6 +1905,7 @@ class RNMapsMarkerProps final : public ViewProps {
   std::string description{};
   bool draggable{false};
   bool flat{false};
+  Float rotation{0.0};
   std::string title{};
   bool tracksViewChanges{true};
   std::string identifier{};

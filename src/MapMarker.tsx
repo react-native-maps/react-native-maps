@@ -253,7 +253,7 @@ export type MapMarkerProps = ViewProps & {
    * A float number indicating marker's rotation angle, in degrees.
    *
    * @default 0
-   * @platform iOS: Google Maps only
+   * @platform iOS: Supported
    * @platform Android: Supported
    */
   rotation?: number;
