@@ -92,6 +92,8 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
     public GoogleMap map;
     private Bundle savedMapState;
     private ArrayList<MapFeature> savedFeatures = null;
+    // Goes up on every attach and detach, so a map callback can tell it is out of date
+    private int attachmentId = 0;
     private boolean shouldRestorePadding = false;
 
     private MarkerManager markerManager;
@@ -335,8 +337,19 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
             super.onCreate(savedMapState);
             super.onStart();
             super.onResume();
+        }
+        // Also set without savedMapState, when the map was detached before it finished loading
+        if (savedFeatures != null) {
             prepareAttacherView();
+            final int attachment = ++attachmentId;
             getMapAsync((map)->{
+                if (attachment != attachmentId) {
+                    return;
+                }
+                if (savedMapState == null) {
+                    // No saved camera position, so go to the initial region again
+                    initialRegionSet = false;
+                }
                 onMapReady(map);
                 if (savedFeatures != null && !savedFeatures.isEmpty()) {
                     features.clear();
@@ -385,7 +398,11 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
             Log.e("MapView", "Error during stop in onDetachedFromWindow: " + e.getMessage());
         }
 
-        savedFeatures = new ArrayList<>(features);
+        attachmentId++;
+        // Already set when the map is detached again before its features were restored
+        if (savedFeatures == null) {
+            savedFeatures = new ArrayList<>(features);
+        }
         features.clear();
         shouldRestorePadding = true;
         removeView(attacherGroup);
