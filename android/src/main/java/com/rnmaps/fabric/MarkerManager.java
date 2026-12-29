@@ -19,7 +19,6 @@ import com.facebook.react.viewmanagers.RNMapsMarkerManagerDelegate;
 import com.facebook.react.viewmanagers.RNMapsMarkerManagerInterface;
 import com.google.android.gms.maps.model.LatLng;
 import com.google.android.gms.maps.model.Marker;
-import com.google.android.gms.maps.model.MarkerOptions;
 import com.rnmaps.maps.MapCallout;
 import com.rnmaps.maps.MapMarker;
 
@@ -49,57 +48,13 @@ public class MarkerManager extends ViewGroupManager<MapMarker> implements RNMaps
     public MapMarker createViewInstance(ThemedReactContext context) {
         return new MapMarker(context, null);
     }
-    private MarkerOptions optionsForInitialProps(ReactStylesDiffMap initialProps){
-        MarkerOptions options = new MarkerOptions();
-        if (initialProps != null) {
-            if (initialProps.hasKey("opacity")) {
-                options.alpha(initialProps.getFloat("opacity", 1));
-            }
-            if (initialProps.hasKey("anchor")) {
-                ReadableMap map = initialProps.getMap("anchor");
-                float x = (float) (map != null && map.hasKey("x") ? map.getDouble("x") : 0.5);
-                float y = (float) (map != null && map.hasKey("y") ? map.getDouble("y") : 1.0);
-                options.anchor(x, y);
-            }
-
-            if (initialProps.hasKey("coordinate")) {
-                ReadableMap coordinate = initialProps.getMap("coordinate");
-                LatLng position = new LatLng(coordinate.getDouble("latitude"), coordinate.getDouble("longitude"));
-                options.position(position);
-            }
-            if (initialProps.hasKey("title")) {
-                options.title(initialProps.getString("title"));
-            }
-            if (initialProps.hasKey("description")) {
-                options.snippet(initialProps.getString("description"));
-            }
-            if (initialProps.hasKey("draggable")){
-                options.draggable(initialProps.getBoolean("draggable", false));
-            }
-            if (initialProps.hasKey("rotation")){
-                options.rotation(initialProps.getFloat("rotation", 0));
-            }
-            if (initialProps.hasKey("flat")) {
-                options.flat(initialProps.getBoolean("flat", false));
-            }
-            if (initialProps.hasKey("calloutAnchor")){
-                ReadableMap map = initialProps.getMap("calloutAnchor");
-                float x = (float) (map != null && map.hasKey("x") ? map.getDouble("x") : 0.5);
-                float y = (float) (map != null && map.hasKey("y") ? map.getDouble("y") : 1.0);
-                options.infoWindowAnchor(x, y);
-            }
-
-            if (initialProps.hasKey("zIndex")){
-                options.zIndex(initialProps.getFloat("zIndex", 0));
-            }
-        }
-        return options;
-    }
 
     @Override
     protected MapMarker createViewInstance(int reactTag, @NonNull ThemedReactContext reactContext, @Nullable ReactStylesDiffMap initialProps, @Nullable StateWrapper stateWrapper) {
-        MapMarker view = null;
-        view = new MapMarker(reactContext, optionsForInitialProps(initialProps), null);
+        // updateProperties() below sends the initial props through the same
+        // setters as later updates. If we read them into MarkerOptions here
+        // instead, a prop could work at first and then ignore updates.
+        MapMarker view = new MapMarker(reactContext, null);
         view.setId(reactTag);
         this.addEventEmitters(reactContext, view);
         if (initialProps != null) {
@@ -138,8 +93,11 @@ public class MarkerManager extends ViewGroupManager<MapMarker> implements RNMaps
     }
 
     @Override
-    public void setCalloutAnchor(MapMarker view, @Nullable ReadableMap value) {
-
+    public void setCalloutAnchor(MapMarker view, @Nullable ReadableMap map) {
+        // should default to (0.5, 0) (top middle)
+        double x = map != null && map.hasKey("x") ? map.getDouble("x") : 0.5;
+        double y = map != null && map.hasKey("y") ? map.getDouble("y") : 0.0;
+        view.setCalloutAnchor(x, y);
     }
 
     @Override
@@ -188,6 +146,18 @@ public class MarkerManager extends ViewGroupManager<MapMarker> implements RNMaps
     public void setDraggable(MapMarker view, boolean value) {
         view.setDraggable(value);
         view.setUpdated(true);
+    }
+
+    /**
+     * zIndex is a style prop that every view has, so the generated delegate
+     * sends it to BaseViewManager, which only orders Android views. Pass it on
+     * to the Google marker too, so Google Maps draws markers in zIndex order.
+     */
+    @Override
+    public void setZIndex(@NonNull MapMarker view, float zIndex) {
+        super.setZIndex(view, zIndex);
+        // MapMarker.setZIndex() takes an int, so a zIndex like 1.5 gets rounded
+        view.setZIndex(Math.round(zIndex));
     }
 
     @Override
