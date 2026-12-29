@@ -317,6 +317,22 @@ export type MapMarkerProps = ViewProps & {
   tracksViewChanges?: boolean;
 
   /**
+   * Sets whether animations in this marker's child views should play, when React doesn't know about each frame.
+   * For example, turn it on for Lottie, an `ActivityIndicator`, or `Animated` with `useNativeDriver: true`.
+   * GIFs in an `<Image>` and `Animated` with `useNativeDriver: false` play without it.
+   *
+   * Google Maps then renders the marker again every frame, so only turn it on for markers that need it.
+   * The marker can also flash when it renders again after a change. It has no effect with `tracksViewChanges={false}`.
+   *
+   * Only needed with Google Maps on iOS, on the New Architecture. Android draws the marker again whenever its child views do.
+   *
+   * @default false
+   * @platform iOS: Google Maps only
+   * @platform Android: Not needed
+   */
+  tracksViewAnimations?: boolean;
+
+  /**
    * The order in which this tile overlay is drawn with respect to other overlays.
    * An overlay with a larger z-index is drawn over overlays with smaller z-indices.
    * The order of overlays with the same z-index is arbitrary.

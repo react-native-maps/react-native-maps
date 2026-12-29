@@ -67,6 +67,11 @@
 @property (nonatomic, assign) BOOL showsIndoorLevelPicker;
 @property (nonatomic, assign) NSString *kmlSrc;
 
+/**
+ * Takes markers React removed off the map, unless React added them back.
+ * Call at the end of each Fabric mounting transaction.
+ */
+- (void)removeMarkersPendingRemoval;
 - (BOOL) isReady;
 - (void)didPrepareMap;
 - (void)mapViewDidFinishTileRendering;

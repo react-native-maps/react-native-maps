@@ -13,9 +13,25 @@
 #import <React/RCTBridge+Private.h>
 #import <React/RCTImageLoaderProtocol.h>
 #import <React/RCTUtils.h>
+#import <React/UIView+React.h>
+#import <React/RCTAnimatedImage.h>
 #import "AIRGMSMarker.h"
 #import "AIRGoogleMapCallout.h"
+#import "AIRGoogleMapViewImage.h"
 #import "AIRDummyView.h"
+
+/** Identifies our observers of the images in our icon */
+static void *iconImageObserverContext = &iconImageObserverContext;
+
+/** Whether an image has several frames that its image view plays, like a GIF */
+static BOOL isAnimatedImage(UIImage *image) {
+    // UIKit's own animated images, e.g. from animatedImageWithImages:
+    if (image.images.count > 1) return YES;
+    // React Native's GIFs. SDWebImage's animated images, which other image
+    // libraries use, have this method too.
+    return [image respondsToSelector:@selector(animatedImageFrameCount)] &&
+        ((id<RCTAnimatedImage>)image).animatedImageFrameCount > 1;
+}
 
 CGRect unionRect(CGRect a, CGRect b) {
     return CGRectMake(
@@ -41,6 +57,22 @@ CGRect unionRect(CGRect a, CGRect b) {
     CLLocationDegrees _rotation;
     BOOL _tracksInfoWindowChanges;
     BOOL _tracksViewChanges;
+    BOOL _tracksViewAnimations;
+    /**
+     * Whether the icon Google has is out of date, whichever views the current
+     * mounting transaction changed. For example, Fabric resized us, or an
+     * image in our icon finished loading.
+     */
+    BOOL _needsRedraw;
+    /**
+     * React tags of the views in our icon as of the last redraw, so we can
+     * tell whether a mounting transaction touched them
+     */
+    NSSet<NSNumber *> *_iconViewTags;
+    /** Image views in our icon that we observe, to redraw when they load */
+    NSSet<UIImageView *> *_observedImageViews;
+    /** The ones of those that are playing an animated image, like a GIF */
+    NSMutableSet<UIImageView *> *_animatedImageViews;
     BOOL _draggable;
     BOOL _tappable;
     BOOL _flat;
@@ -58,8 +90,13 @@ CGRect unionRect(CGRect a, CGRect b) {
         _tracksInfoWindowChanges = false;
         _tappable = true;
         _opacity = 1.0;
+        _animatedImageViews = [NSMutableSet new];
     }
     return self;
+}
+
+- (void)dealloc {
+    [self observeImageViews:[NSSet new]];
 }
 
 - (void)layoutSubviews {
@@ -94,13 +131,17 @@ CGRect unionRect(CGRect a, CGRect b) {
 
 - (void) didInsertInMap:(AIRGoogleMap *) map
 {
+    // React moved us, and we're still on this map. See markersPendingRemoval.
+    if (_realMarker.map == map) return;
     _realMarker = [AIRGMSMarker new];
     _realMarker.fakeMarker = self;
-    _realMarker.tracksViewChanges = _tracksViewChanges;
+    _realMarker.tracksViewChanges = [self letsGoogleRenderViews] && _tracksViewChanges;
     _realMarker.tracksInfoWindowChanges = _tracksInfoWindowChanges;
 
     [_realMarker setPosition:_coordinates];
-    if (_iconView){
+    // This Google marker is new, so it doesn't have an image of our views yet
+    _needsRedraw = YES;
+    if ([self letsGoogleRenderViews]){
         [_realMarker setIconView:_iconView];
     }
     if (_rotation != 0){
@@ -128,16 +169,7 @@ CGRect unionRect(CGRect a, CGRect b) {
         [_realMarker setDraggable:_draggable];
     }
     [_realMarker setTappable:_tappable];
-    if (_pinColor){
-        _realMarker.icon = [GMSMarker markerImageWithColor:_pinColor];
-    }
-    if (_iconSrc){
-        if (_iconImage){
-            _realMarker.icon = _iconImage;
-        } else {
-            [self setIconSrc:_iconSrc];
-        }
-    }
+    [self updateIconWithoutViews];
     if (_opacity != 1.0){
         [_realMarker setOpacity:_opacity];
     }
@@ -160,7 +192,7 @@ CGRect unionRect(CGRect a, CGRect b) {
     if (!_iconView){
         _iconView = [[UIView alloc] init];
     }
-    if (!_realMarker.iconView) {
+    if ([self letsGoogleRenderViews] && !_realMarker.iconView) {
         _realMarker.iconView = _iconView;
     }
     [_iconView insertSubview:subview atIndex:atIndex];
@@ -171,6 +203,7 @@ CGRect unionRect(CGRect a, CGRect b) {
         self.calloutView = (AIRGoogleMapCallout *)subview;
     } else { // a child view of the marker
         [self iconViewInsertSubview:(UIView*)subview atIndex:atIndex+1];
+        [self setNeedsRedrawIfTracking];
     }
     AIRDummyView *dummySubview = [[AIRDummyView alloc] initWithView:(UIView *)subview];
     [super insertReactSubview:(UIView*)dummySubview atIndex:atIndex];
@@ -183,6 +216,7 @@ CGRect unionRect(CGRect a, CGRect b) {
         self.calloutView = nil;
     } else {
         [subview removeFromSuperview];
+        [self setNeedsRedrawIfTracking];
     }
     [super removeReactSubview:(UIView*)dummySubview];
 }
@@ -196,6 +230,95 @@ CGRect unionRect(CGRect a, CGRect b) {
 }
 
 - (void)redraw {
+    _needsRedraw = NO;
+    if (!_iconView || !_realMarker) return;
+    [self trackIconViews];
+
+    if ([self letsGoogleRenderViews]) {
+        // If we gave Google an image until now, both of these change
+        _realMarker.iconView = _iconView;
+        _realMarker.tracksViewChanges = _tracksViewChanges;
+        [self redrawWithGoogle];
+        return;
+    }
+
+    // We draw our views into an image ourselves and give Google that, instead
+    // of letting Google render them with its own tracksViewChanges:
+    // 1. Google re-renders a tracking marker's views every frame, even when
+    //    nothing changed. We only draw after they change.
+    // 2. With version 9.4.0 of Google's SDK, we saw markers disappear for a
+    //    few frames before Google first shows their views. They show up right
+    //    away when we give Google an image.
+
+    // The icon view can have a different size from us. For example, it starts
+    // out empty if our first child is added after Fabric sized us. UIKit
+    // never lays us out on Fabric, since we're not in the view hierarchy, so
+    // we copy our size here.
+    if (!CGSizeEqualToSize(self.bounds.size, CGSizeZero)) {
+        [_iconView setFrame:CGRectMake(0, 0, self.bounds.size.width, self.bounds.size.height)];
+    }
+
+    // An empty image shows nothing. Without an icon, Google would show a pin,
+    // e.g. while the image prop is still loading.
+    _realMarker.icon = CGRectIsEmpty(_iconView.bounds) ? [UIImage new] : AIRGoogleMapDrawViewIntoImage(_iconView);
+    _realMarker.iconView = nil;
+    _realMarker.tracksViewChanges = NO;
+}
+
+- (void)setNeedsRedraw {
+    _needsRedraw = YES;
+}
+
+/**
+ * For adding and removing our direct children. The mounting transaction
+ * reports those with our own tag. We can't look for that one, since every
+ * change to our props has it too, like a new coordinate.
+ */
+- (void)setNeedsRedrawIfTracking {
+    if (_tracksViewChanges) {
+        _needsRedraw = YES;
+    }
+}
+
+- (void)redrawIfNeededAfterMountingTransaction:(NSSet<NSNumber *> *)changedViewTags {
+    // Most transactions change views outside our icon, like other markers or
+    // the rest of the screen. Google already tracks the views it renders.
+    BOOL haveTrackedViewsChanged = _tracksViewChanges && ![self letsGoogleRenderViews] && [_iconViewTags intersectsSet:changedViewTags];
+    if (_needsRedraw || haveTrackedViewsChanged) {
+        [self redraw];
+    }
+}
+
+/**
+ * Whether Google renders our views, instead of us drawing them into an image.
+ * Google renders them again every frame, so animations that React doesn't
+ * know about play.
+ */
+- (BOOL)letsGoogleRenderViews {
+#ifdef RCT_NEW_ARCH_ENABLED
+    return _tracksViewAnimations || _animatedImageViews.count > 0;
+#else
+    // Only Fabric tells us when React changed our views
+    return YES;
+#endif
+}
+
+/**
+ * Sets the icon Google shows when we don't have any views. When we do, we
+ * leave it alone, since it can be the image we drew of them.
+ */
+- (void)updateIconWithoutViews {
+    if (_iconView) return;
+    if (_iconSrc) {
+        // While the first image loads, show nothing instead of a pin (cf. https://github.com/react-native-maps/react-native-maps/issues/3657)
+        _realMarker.icon = _iconImage ?: [UIImage new];
+    } else {
+        _realMarker.icon = _pinColor ? [GMSMarker markerImageWithColor:_pinColor] : nil;
+    }
+}
+
+/** Asks Google to render our views again */
+- (void)redrawWithGoogle {
     if (!_realMarker.iconView) return;
 
     BOOL oldValue = _realMarker.tracksViewChanges;
@@ -212,6 +335,81 @@ CGRect unionRect(CGRect a, CGRect b) {
         // Refresh according to docs
         _realMarker.tracksViewChanges = YES;
         _realMarker.tracksViewChanges = NO;
+    }
+}
+
+/** Finds the views in our icon, so we can redraw when one of them changes */
+- (void)trackIconViews {
+    NSMutableSet<NSNumber *> *tags = [NSMutableSet new];
+    NSMutableSet<UIImageView *> *imageViews = [NSMutableSet new];
+    NSMutableArray<UIView *> *viewsToVisit = [NSMutableArray arrayWithObject:_iconView];
+    while (viewsToVisit.count > 0) {
+        UIView *view = viewsToVisit.lastObject;
+        [viewsToVisit removeLastObject];
+        // Fabric sets each view's tag to its React tag. Views from old
+        // architecture libraries only have a reactTag.
+        NSNumber *tag = view.tag != 0 ? @(view.tag) : view.reactTag;
+        if (tag) {
+            [tags addObject:tag];
+        }
+        if ([view isKindOfClass:[UIImageView class]]) {
+            [imageViews addObject:(UIImageView *)view];
+        }
+        [viewsToVisit addObjectsFromArray:view.subviews];
+    }
+    _iconViewTags = tags;
+    [self observeImageViews:imageViews];
+}
+
+/**
+ * An <Image> sets its picture when it finishes loading, outside of any
+ * mounting transaction. We observe image views so that it shows up.
+ */
+- (void)observeImageViews:(NSSet<UIImageView *> *)imageViews {
+    for (UIImageView *imageView in _observedImageViews) {
+        if (![imageViews containsObject:imageView]) {
+            [imageView removeObserver:self forKeyPath:@"image" context:iconImageObserverContext];
+            [_animatedImageViews removeObject:imageView];
+        }
+    }
+    for (UIImageView *imageView in imageViews) {
+        if (![_observedImageViews containsObject:imageView]) {
+            [imageView addObserver:self forKeyPath:@"image" options:0 context:iconImageObserverContext];
+            [self updateIsAnimated:imageView];
+        }
+    }
+    _observedImageViews = [imageViews copy];
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
+                       context:(void *)context {
+    if (context != iconImageObserverContext) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    [self updateIsAnimated:object];
+    if (!_tracksViewChanges) return;
+    // If this happens during a mounting transaction, we redraw when it ends.
+    // Otherwise, we redraw one time for all images that load together.
+    _needsRedraw = YES;
+    __weak AIRGoogleMapMarker *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf redrawIfNeededAfterMountingTransaction:[NSSet new]];
+    });
+}
+
+/**
+ * Call when an image view gets a new image. React Native's image view doesn't
+ * notify us of each frame it plays, and its image is then only that frame, so
+ * we have to remember whether it's animated.
+ */
+- (void)updateIsAnimated:(UIImageView *)imageView {
+    if (isAnimatedImage(imageView.image)) {
+        [_animatedImageViews addObject:imageView];
+    } else {
+        [_animatedImageViews removeObject:imageView];
     }
 }
 
@@ -346,10 +544,17 @@ CGRect unionRect(CGRect a, CGRect b) {
     return _realMarker.onDeselect;
 }
 
+// Core Animation animates layer changes over 0.25s by default, including this
+// opacity. Animated sets a new one every frame, so the marker would lag
+// behind. We turn that off, so each opacity shows immediately:
+// https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/ReactingtoLayerChanges/ReactingtoLayerChanges.html#//apple_ref/doc/uid/TP40004514-CH7-SW3
 - (void)setOpacity:(double)opacity
 {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     _realMarker.opacity = opacity;
     _opacity = opacity;
+    [CATransaction commit];
 }
 
 - (void)setImageSrc:(NSString *)imageSrc
@@ -363,6 +568,7 @@ CGRect unionRect(CGRect a, CGRect b) {
 
     if (!_imageSrc) {
         if (_iconImageView) [_iconImageView removeFromSuperview];
+        [self setNeedsRedrawIfTracking];
         return;
     }
 
@@ -420,7 +626,7 @@ CGRect unionRect(CGRect a, CGRect b) {
             strongSelf->_iconImageView = imageView;
             [strongSelf iconViewInsertSubview:imageView atIndex:0];
             [strongSelf layoutSubviews];
-            [strongSelf.realMarker setIconView:strongSelf.iconView];
+            [strongSelf redraw];
         });
     }];
 }
@@ -428,18 +634,18 @@ CGRect unionRect(CGRect a, CGRect b) {
 - (void)setIconSrc:(NSString *)iconSrc
 {
     _iconSrc = iconSrc;
-    _iconImage = nil;
 
     if (_reloadImageCancellationBlock) {
         _reloadImageCancellationBlock();
         _reloadImageCancellationBlock = nil;
     }
 
-    if (!_realMarker.icon) {
-        // prevent glitch with marker (cf. https://github.com/react-native-maps/react-native-maps/issues/3657)
-        UIImage *emptyImage = [[UIImage alloc] init];
-        _realMarker.icon = emptyImage;
+    if (!_iconSrc) {
+        _iconImage = nil;
+        [self updateIconWithoutViews];
+        return;
     }
+    [self updateIconWithoutViews];
 
     _reloadImageCancellationBlock =
     [[[RCTBridge currentBridge] moduleForName:@"ImageLoader"] loadImageWithURLRequest:[RCTConvert NSURLRequest:_iconSrc]
@@ -456,7 +662,7 @@ CGRect unionRect(CGRect a, CGRect b) {
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_iconImage = image;
-            self->_realMarker.icon = image;
+            [self updateIconWithoutViews];
         });
     }];
 }
@@ -481,7 +687,7 @@ CGRect unionRect(CGRect a, CGRect b) {
 
 - (void)setPinColor:(UIColor *)pinColor {
     _pinColor = pinColor;
-    _realMarker.icon = [GMSMarker markerImageWithColor:pinColor];
+    [self updateIconWithoutViews];
 }
 
 - (void)setAnchor:(CGPoint)anchor {
@@ -529,12 +735,29 @@ CGRect unionRect(CGRect a, CGRect b) {
 }
 
 - (void)setTracksViewChanges:(BOOL)tracksViewChanges {
+    // Draw when tracking turns on, to catch up with changes we ignored. Also
+    // draw one last time when it turns off. A common pattern is
+    // tracksViewChanges={!imageLoaded}: the same React update that turns
+    // tracking off can also change our views.
+    if (_tracksViewChanges != tracksViewChanges) {
+        _needsRedraw = YES;
+    }
     _tracksViewChanges = tracksViewChanges;
-    _realMarker.tracksViewChanges = tracksViewChanges;
+    _realMarker.tracksViewChanges = [self letsGoogleRenderViews] && tracksViewChanges;
 }
 
 - (BOOL)tracksViewChanges {
-    return _realMarker.tracksViewChanges;
+    return _tracksViewChanges;
+}
+
+- (void)setTracksViewAnimations:(BOOL)tracksViewAnimations {
+    _tracksViewAnimations = tracksViewAnimations;
+    // Switch between Google rendering our views and us drawing them
+    _needsRedraw = YES;
+}
+
+- (BOOL)tracksViewAnimations {
+    return _tracksViewAnimations;
 }
 
 - (void)setTracksInfoWindowChanges:(BOOL)tracksInfoWindowChanges {

@@ -20,6 +20,7 @@ import GradientPolylines from './examples/GradientPolylines';
 import GradientPolylinesFunctional from './examples/GradientPolylinesFunctional';
 import AnimatedViews from './examples/AnimatedViews';
 import AnimatedMarkers from './examples/AnimatedMarkers';
+import AnimatedMarkerViews from './examples/AnimatedMarkerViews';
 import Callouts from './examples/Callouts';
 import Overlays from './examples/Overlays';
 import DefaultMarkers from './examples/DefaultMarkers';
@@ -54,6 +55,7 @@ import GeojsonMap from './examples/Geojson';
 import CacheURLTiles from './examples/CacheURLTiles';
 import CacheWMSTiles from './examples/CacheWMSTiles';
 import HeatMap from './examples/HeatMap.tsx';
+import MarkerUpdates from './examples/MarkerUpdates';
 
 const IOS = Platform.OS === 'ios';
 const ANDROID = Platform.OS === 'android';
@@ -153,6 +155,7 @@ export default class App extends React.Component<any, any> {
         [GradientPolylinesFunctional, 'Gradient Polylines Functional', true],
         [AnimatedViews, 'Animating with MapViews'],
         [AnimatedMarkers, 'Animated Marker Position'],
+        [AnimatedMarkerViews, 'Animations in Custom Markers', true],
         [Callouts, 'Custom Callouts', true],
         [Overlays, 'Circles, Polygons, and Polylines', true],
         [DefaultMarkers, 'Default Markers', true],
@@ -185,6 +188,7 @@ export default class App extends React.Component<any, any> {
         [CacheURLTiles, 'CacheURLTiles', true],
         [CacheWMSTiles, 'CacheWMSTiles', true],
         [HeatMap, 'HeatMap', true],
+        [MarkerUpdates, 'Custom marker updates', true],
       ]
         // Filter out examples that are not yet supported for Google Maps on iOS.
         .filter(
