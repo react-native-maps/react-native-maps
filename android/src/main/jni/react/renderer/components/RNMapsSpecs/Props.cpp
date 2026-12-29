@@ -306,6 +306,7 @@ RNMapsGoogleMarkerProps::RNMapsGoogleMarkerProps(
     draggable(convertRawProp(context, rawProps, "draggable", sourceProps.draggable, {false})),
     title(convertRawProp(context, rawProps, "title", sourceProps.title, {})),
     tracksViewChanges(convertRawProp(context, rawProps, "tracksViewChanges", sourceProps.tracksViewChanges, {true})),
+    tracksViewAnimations(convertRawProp(context, rawProps, "tracksViewAnimations", sourceProps.tracksViewAnimations, {false})),
     tracksInfoWindowChanges(convertRawProp(context, rawProps, "tracksInfoWindowChanges", sourceProps.tracksInfoWindowChanges, {false})),
     flat(convertRawProp(context, rawProps, "flat", sourceProps.flat, {false})),
     rotation(convertRawProp(context, rawProps, "rotation", sourceProps.rotation, {0.0})),
@@ -364,6 +365,10 @@ folly::dynamic RNMapsGoogleMarkerProps::getDiffProps(
     
   if (tracksViewChanges != oldProps->tracksViewChanges) {
     result["tracksViewChanges"] = tracksViewChanges;
+  }
+    
+  if (tracksViewAnimations != oldProps->tracksViewAnimations) {
+    result["tracksViewAnimations"] = tracksViewAnimations;
   }
     
   if (tracksInfoWindowChanges != oldProps->tracksInfoWindowChanges) {

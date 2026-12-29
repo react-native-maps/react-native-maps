@@ -170,6 +170,17 @@ export interface GoogleMarkerFabricNativeProps extends ViewProps {
   tracksViewChanges?: WithDefault<boolean, true>;
 
   /**
+   * Sets whether animations in this marker's child views should play, when
+   * React doesn't know about each frame. See `tracksViewAnimations` in
+   * `MapMarker.tsx`.
+   *
+   * @default false
+   * @platform iOS: Google Maps only
+   * @platform Android: Not needed
+   */
+  tracksViewAnimations?: WithDefault<boolean, false>;
+
+  /**
    * Sets whether this marker's info window should track view changes.
    *
    * @default false

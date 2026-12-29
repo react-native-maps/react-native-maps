@@ -14,6 +14,7 @@
 #import <React/RCTImageLoaderProtocol.h>
 #import <React/RCTUtils.h>
 #import <React/UIView+React.h>
+#import <React/RCTAnimatedImage.h>
 #import "AIRGMSMarker.h"
 #import "AIRGoogleMapCallout.h"
 #import "AIRGoogleMapViewImage.h"
@@ -21,6 +22,16 @@
 
 /** Identifies our observers of the images in our icon */
 static void *iconImageObserverContext = &iconImageObserverContext;
+
+/** Whether an image has several frames that its image view plays, like a GIF */
+static BOOL isAnimatedImage(UIImage *image) {
+    // UIKit's own animated images, e.g. from animatedImageWithImages:
+    if (image.images.count > 1) return YES;
+    // React Native's GIFs. SDWebImage's animated images, which other image
+    // libraries use, have this method too.
+    return [image respondsToSelector:@selector(animatedImageFrameCount)] &&
+        ((id<RCTAnimatedImage>)image).animatedImageFrameCount > 1;
+}
 
 CGRect unionRect(CGRect a, CGRect b) {
     return CGRectMake(
@@ -46,6 +57,7 @@ CGRect unionRect(CGRect a, CGRect b) {
     CLLocationDegrees _rotation;
     BOOL _tracksInfoWindowChanges;
     BOOL _tracksViewChanges;
+    BOOL _tracksViewAnimations;
     /**
      * Whether the icon Google has is out of date, whichever views the current
      * mounting transaction changed. For example, Fabric resized us, or an
@@ -59,6 +71,8 @@ CGRect unionRect(CGRect a, CGRect b) {
     NSSet<NSNumber *> *_iconViewTags;
     /** Image views in our icon that we observe, to redraw when they load */
     NSSet<UIImageView *> *_observedImageViews;
+    /** The ones of those that are playing an animated image, like a GIF */
+    NSMutableSet<UIImageView *> *_animatedImageViews;
     BOOL _draggable;
     BOOL _tappable;
     BOOL _flat;
@@ -76,6 +90,7 @@ CGRect unionRect(CGRect a, CGRect b) {
         _tracksInfoWindowChanges = false;
         _tappable = true;
         _opacity = 1.0;
+        _animatedImageViews = [NSMutableSet new];
     }
     return self;
 }
@@ -220,6 +235,9 @@ CGRect unionRect(CGRect a, CGRect b) {
     [self trackIconViews];
 
     if ([self letsGoogleRenderViews]) {
+        // If we gave Google an image until now, both of these change
+        _realMarker.iconView = _iconView;
+        _realMarker.tracksViewChanges = _tracksViewChanges;
         [self redrawWithGoogle];
         return;
     }
@@ -273,13 +291,14 @@ CGRect unionRect(CGRect a, CGRect b) {
 
 /**
  * Whether Google renders our views, instead of us drawing them into an image.
- * Only Fabric tells us when React changed our views, so on the old
- * architecture we leave it to Google, which renders them again every frame.
+ * Google renders them again every frame, so animations that React doesn't
+ * know about play.
  */
 - (BOOL)letsGoogleRenderViews {
 #ifdef RCT_NEW_ARCH_ENABLED
-    return NO;
+    return _tracksViewAnimations || _animatedImageViews.count > 0;
 #else
+    // Only Fabric tells us when React changed our views
     return YES;
 #endif
 }
@@ -350,11 +369,13 @@ CGRect unionRect(CGRect a, CGRect b) {
     for (UIImageView *imageView in _observedImageViews) {
         if (![imageViews containsObject:imageView]) {
             [imageView removeObserver:self forKeyPath:@"image" context:iconImageObserverContext];
+            [_animatedImageViews removeObject:imageView];
         }
     }
     for (UIImageView *imageView in imageViews) {
         if (![_observedImageViews containsObject:imageView]) {
             [imageView addObserver:self forKeyPath:@"image" options:0 context:iconImageObserverContext];
+            [self updateIsAnimated:imageView];
         }
     }
     _observedImageViews = [imageViews copy];
@@ -368,6 +389,7 @@ CGRect unionRect(CGRect a, CGRect b) {
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
         return;
     }
+    [self updateIsAnimated:object];
     if (!_tracksViewChanges) return;
     // If this happens during a mounting transaction, we redraw when it ends.
     // Otherwise, we redraw one time for all images that load together.
@@ -376,6 +398,19 @@ CGRect unionRect(CGRect a, CGRect b) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [weakSelf redrawIfNeededAfterMountingTransaction:[NSSet new]];
     });
+}
+
+/**
+ * Call when an image view gets a new image. React Native's image view doesn't
+ * notify us of each frame it plays, and its image is then only that frame, so
+ * we have to remember whether it's animated.
+ */
+- (void)updateIsAnimated:(UIImageView *)imageView {
+    if (isAnimatedImage(imageView.image)) {
+        [_animatedImageViews addObject:imageView];
+    } else {
+        [_animatedImageViews removeObject:imageView];
+    }
 }
 
 - (UIView *)markerInfoContents {
@@ -713,6 +748,16 @@ CGRect unionRect(CGRect a, CGRect b) {
 
 - (BOOL)tracksViewChanges {
     return _tracksViewChanges;
+}
+
+- (void)setTracksViewAnimations:(BOOL)tracksViewAnimations {
+    _tracksViewAnimations = tracksViewAnimations;
+    // Switch between Google rendering our views and us drawing them
+    _needsRedraw = YES;
+}
+
+- (BOOL)tracksViewAnimations {
+    return _tracksViewAnimations;
 }
 
 - (void)setTracksInfoWindowChanges:(BOOL)tracksInfoWindowChanges {
