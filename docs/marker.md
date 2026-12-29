@@ -89,3 +89,5 @@ Example:
 Displaying a large number of custom markers can have a negative performance impact when tracking changes to the marker content. If displaying a large number of markers consider disabling the `tracksViewChanges` option and manually calling the `redraw` method as required.
 
 With Google Maps on Android, a marker only redraws when something inside it changes, so you can usually leave `tracksViewChanges` on. Consider turning it off for markers with content that animates constantly, since they redraw on up to every frame. On Android 7 and older, changes inside a marker that don't change its size aren't tracked, so call `redraw` after them.
+
+With Google Maps on Android, a custom marker whose view has no size is hidden until the view gets a size.

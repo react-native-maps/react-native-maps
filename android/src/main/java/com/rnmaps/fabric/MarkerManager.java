@@ -18,7 +18,6 @@ import com.facebook.react.uimanager.ViewManagerDelegate;
 import com.facebook.react.viewmanagers.RNMapsMarkerManagerDelegate;
 import com.facebook.react.viewmanagers.RNMapsMarkerManagerInterface;
 import com.google.android.gms.maps.model.LatLng;
-import com.google.android.gms.maps.model.Marker;
 import com.rnmaps.maps.MapCallout;
 import com.rnmaps.maps.MapMarker;
 
@@ -220,12 +219,12 @@ public class MarkerManager extends ViewGroupManager<MapMarker> implements RNMaps
 
     @Override
     public void showCallout(MapMarker view) {
-        ((Marker) view.getFeature()).showInfoWindow();
+        view.showCallout();
     }
 
     @Override
     public void hideCallout(MapMarker view) {
-        ((Marker) view.getFeature()).hideInfoWindow();
+        view.hideCallout();
     }
 
     @Override

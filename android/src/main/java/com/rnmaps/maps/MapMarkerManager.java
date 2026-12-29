@@ -15,7 +15,6 @@ import com.facebook.react.uimanager.LayoutShadowNode;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.ViewGroupManager;
 import com.facebook.react.uimanager.annotations.ReactProp;
-import com.google.android.gms.maps.model.Marker;
 import com.google.android.gms.maps.model.BitmapDescriptor;
 import com.google.android.gms.maps.model.LatLng;
 
@@ -295,11 +294,11 @@ public class MapMarkerManager extends ViewGroupManager<MapMarker> {
 
         switch (commandId) {
             case "showCallout":
-                ((Marker) view.getFeature()).showInfoWindow();
+                view.showCallout();
                 break;
 
             case "hideCallout":
-                ((Marker) view.getFeature()).hideInfoWindow();
+                view.hideCallout();
                 break;
 
             case "animateMarkerToCoordinate":
