@@ -116,6 +116,8 @@ CGRect unionRect(CGRect a, CGRect b) {
 
 - (void) didInsertInMap:(AIRGoogleMap *) map
 {
+    // React moved us, and we're still on this map. See markersPendingRemoval.
+    if (_realMarker.map == map) return;
     _realMarker = [AIRGMSMarker new];
     _realMarker.fakeMarker = self;
     _realMarker.tracksViewChanges = [self letsGoogleRenderViews] && _tracksViewChanges;

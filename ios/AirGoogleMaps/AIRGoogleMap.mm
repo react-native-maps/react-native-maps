@@ -61,6 +61,17 @@ id regionAsJSON(MKCoordinateRegion region) {
 
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSDictionary*> *origGestureRecognizersMeta;
 
+/**
+ * Markers that React removed in the current Fabric mounting transaction. They
+ * stay on the map until the transaction ends, because React moves a marker by
+ * removing it and inserting it again in the same transaction. Keeping its
+ * Google marker means we don't have to draw it again. See
+ * removeMarkersPendingRemoval.
+ *
+ * Always empty on the old architecture, which removes markers right away.
+ */
+@property (nonatomic, strong) NSMutableSet<AIRGoogleMapMarker *> *markersPendingRemoval;
+
 @end
 
 @implementation AIRGoogleMap
@@ -101,6 +112,7 @@ id regionAsJSON(MKCoordinateRegion region) {
     
     _reactSubviews = [NSMutableArray new];
     _markers = [NSMutableArray array];
+    _markersPendingRemoval = [NSMutableSet set];
     _polygons = [NSMutableArray array];
     _polylines = [NSMutableArray array];
     _circles = [NSMutableArray array];
@@ -253,6 +265,8 @@ id regionAsJSON(MKCoordinateRegion region) {
   // This is where we intercept them and do the appropriate underlying mapview action.
   if ([subview isKindOfClass:[AIRGoogleMapMarker class]]) {
     AIRGoogleMapMarker *marker = (AIRGoogleMapMarker*)subview;
+    // If React is moving this marker, it's still on the map. Keep it there.
+    [self.markersPendingRemoval removeObject:marker];
     [marker didInsertInMap:self];
     [self.markers addObject:marker];
   } else if ([subview isKindOfClass:[AIRGoogleMapPolygon class]]) {
@@ -308,7 +322,12 @@ id regionAsJSON(MKCoordinateRegion region) {
   // underlying mapview action here.
   if ([subview isKindOfClass:[AIRGoogleMapMarker class]]) {
     AIRGoogleMapMarker *marker = (AIRGoogleMapMarker*)subview;
+    // Only Fabric tells us when a mounting transaction ends
+#ifdef RCT_NEW_ARCH_ENABLED
+    [self.markersPendingRemoval addObject:marker];
+#else
     marker.realMarker.map = nil;
+#endif
     [self.markers removeObject:marker];
   } else if ([NSStringFromClass([subview class]) isEqualToString:@"RNMapsGooglePolygonView"]) {
       [self.polygons removeObject:subview];
@@ -349,6 +368,13 @@ id regionAsJSON(MKCoordinateRegion region) {
   [_reactSubviews removeObject:(UIView *)subview];
 }
 #pragma clang diagnostic pop
+
+- (void)removeMarkersPendingRemoval {
+  for (AIRGoogleMapMarker *marker in self.markersPendingRemoval) {
+    marker.realMarker.map = nil;
+  }
+  [self.markersPendingRemoval removeAllObjects];
+}
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wobjc-missing-super-calls"

@@ -497,14 +497,17 @@ using namespace facebook::react;
 }
 
 /**
- * Fabric calls this after every transaction in our surface. We let markers
- * redraw once if this transaction changed them, instead of Google re-rendering
- * them every frame. Each marker decides whether it needs to, e.g. based on
- * tracksViewChanges.
+ * Fabric calls this after every transaction in our surface. We:
+ * 1. Take markers React removed in this transaction off the map, now that we
+ *    know React didn't just move them
+ * 2. Let markers redraw once if this transaction changed them, instead of
+ *    Google re-rendering them every frame. Each marker decides whether it
+ *    needs to, e.g. based on tracksViewChanges.
  */
 - (void)mountingTransactionDidMount:(const MountingTransaction &)transaction
                withSurfaceTelemetry:(const SurfaceTelemetry &)surfaceTelemetry
 {
+    [_view removeMarkersPendingRemoval];
     if (_view.markers.count == 0) return;
 
     NSMutableSet<NSNumber *> *changedViewTags = [NSMutableSet new];
@@ -537,6 +540,8 @@ using namespace facebook::react;
     _props = defaultProps;
     _legacyMapManager = [[AIRGoogleMapManager alloc] init];
       _pendingInsertsSubviews = [NSMutableDictionary new];
+    // We don't hear about the end of the transaction after this
+    [_view removeMarkersPendingRemoval];
     [_view removeFromSuperview];
     _view = nil;
 }
