@@ -346,10 +346,17 @@ CGRect unionRect(CGRect a, CGRect b) {
     return _realMarker.onDeselect;
 }
 
+// Core Animation animates layer changes over 0.25s by default, including this
+// opacity. Animated sets a new one every frame, so the marker would lag
+// behind. We turn that off, so each opacity shows immediately:
+// https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/ReactingtoLayerChanges/ReactingtoLayerChanges.html#//apple_ref/doc/uid/TP40004514-CH7-SW3
 - (void)setOpacity:(double)opacity
 {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     _realMarker.opacity = opacity;
     _opacity = opacity;
+    [CATransaction commit];
 }
 
 - (void)setImageSrc:(NSString *)imageSrc
