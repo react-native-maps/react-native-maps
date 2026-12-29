@@ -40,4 +40,4 @@ jobs:
         run: echo MAPS_API_KEY=your_api_key_here >> example/android/secrets.properties
 
       - name: Build Android
-        run: cd example/android && ./gradlew assembleDebug assembleAndroidTest -DtestBuildType=debug
+        run: cd example/android && ./gradlew assembleDebug assembleAndroidTest :react-native-maps:testDebugUnitTest -DtestBuildType=debug

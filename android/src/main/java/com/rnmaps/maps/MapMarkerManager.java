@@ -15,7 +15,6 @@ import com.facebook.react.uimanager.LayoutShadowNode;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.ViewGroupManager;
 import com.facebook.react.uimanager.annotations.ReactProp;
-import com.google.android.gms.maps.model.Marker;
 import com.google.android.gms.maps.model.BitmapDescriptor;
 import com.google.android.gms.maps.model.LatLng;
 
@@ -281,15 +280,9 @@ public class MapMarkerManager extends ViewGroupManager<MapMarker> {
         if (child instanceof MapCallout) {
             parent.setCalloutView((MapCallout) child);
         } else {
+            // MapMarker.addView() redraws the marker once the child is laid out
             super.addView(parent, child, index);
-            parent.update(true);
         }
-    }
-
-    @Override
-    public void removeViewAt(MapMarker parent, int index) {
-        super.removeViewAt(parent, index);
-        parent.update(true);
     }
 
     @Override
@@ -301,11 +294,11 @@ public class MapMarkerManager extends ViewGroupManager<MapMarker> {
 
         switch (commandId) {
             case "showCallout":
-                ((Marker) view.getFeature()).showInfoWindow();
+                view.showCallout();
                 break;
 
             case "hideCallout":
-                ((Marker) view.getFeature()).hideInfoWindow();
+                view.hideCallout();
                 break;
 
             case "animateMarkerToCoordinate":

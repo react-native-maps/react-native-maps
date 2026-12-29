@@ -5,9 +5,11 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Point;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.view.Choreographer;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -17,6 +19,8 @@ import android.animation.TypeEvaluator;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Size;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -47,7 +51,7 @@ import com.facebook.react.common.MapBuilder;
 import com.facebook.react.uimanager.UIManagerHelper;
 import com.facebook.react.uimanager.events.Event;
 import com.facebook.react.uimanager.events.EventDispatcher;
-import com.google.android.gms.common.images.ImageManager;
+import com.google.android.gms.maps.Projection;
 import com.google.android.gms.maps.model.BitmapDescriptor;
 import com.google.android.gms.maps.model.BitmapDescriptorFactory;
 import com.google.android.gms.maps.model.LatLng;
@@ -65,7 +69,7 @@ import java.lang.ref.SoftReference;
 import java.lang.reflect.Method;
 import java.util.Map;
 
-public class MapMarker extends MapFeature {
+public class MapMarker extends MapFeature implements MarkerSwapPlanner.PendingMarker {
 
     private MarkerOptions markerOptions;
     private Marker marker;
@@ -99,30 +103,60 @@ public class MapMarker extends MapFeature {
     private float calloutAnchorY;
     private boolean calloutAnchorIsSet;
 
-    private int updated = 0;
-
+    /**
+     * Whether we redraw the marker when something inside its custom view
+     * changes. When false, we still redraw it when its size, children or
+     * `image` change, or when something calls redraw().
+     */
     private boolean tracksViewChanges = true;
-    private boolean tracksViewChangesActive = false;
+    /** See MarkerPhase for what each phase means and what changes it */
+    private MarkerPhase phase = MarkerPhase.OFF_MAP;
+    /**
+     * When this marker started waiting for MapView to swap it, from
+     * SystemClock.uptimeMillis(). Only means something while the phase is
+     * WAITING_FOR_ICON, READY_TO_SHOW or REMOVED_BY_REACT. See MarkerPhase.
+     */
+    private long swapWaitStartMs = 0;
+    /**
+     * Whether this marker is loading its `image` prop with Fresco. Until it's
+     * done, we wait for the image instead of showing Google's default pin.
+     */
+    private boolean isLoadingImage = false;
+    /**
+     * Whether to open the callout as soon as the marker is visible, because
+     * showCallout() was called while it was still hidden
+     */
+    private boolean shouldShowCalloutOnShow = false;
+    /**
+     * The MapView that decides when to show this marker, or null when it's
+     * off the map
+     */
+    @Nullable
+    private MapView mapView;
 
     private boolean hasCustomMarkerView = false;
+    /**
+     * Size in screen pixels of the icon we last gave Google Maps. Google
+     * draws bitmap icons at 1 bitmap pixel per screen pixel, so this is the
+     * icon's size on screen.
+     *
+     * Null when we don't know the size: for the default pin, or when we only
+     * have an icon's BitmapDescriptor and not its bitmap. Tap handling falls
+     * back to Google's own hit test for those markers.
+     */
+    @Nullable
+    private Size iconSizePx = null;
     private final MapMarkerManager markerManager;
     private String imageUri;
-    private boolean loadingImage;
 
     private SoftReference<MarkerManager.Collection> markerCollectionRef;
 
 
 
     private final DraweeHolder<?> logoHolder;
-    private ImageManager.OnImageLoadedListener imageLoadedListener;
     private DataSource<CloseableReference<CloseableImage>> dataSource;
     private final ControllerListener<ImageInfo> mLogoControllerListener =
             new BaseControllerListener<ImageInfo>() {
-                @Override
-                public void onSubmit(String id, Object callerContext) {
-                    loadingImage = true;
-                }
-
                 @Override
                 public void onFinalImageSet(
                         String id,
@@ -153,13 +187,19 @@ public class MapMarker extends MapFeature {
                         MapMarker.this.markerManager.getSharedIcon(MapMarker.this.imageUri)
                                 .updateIcon(iconBitmapDescriptor, iconBitmap);
                     }
+                    isLoadingImage = false;
+                    // If we couldn't make a bitmap from the image, e.g. since
+                    // it's animated, this falls back to the default pin
                     update(true);
-                    loadingImage = false;
-                    if (imageLoadedListener != null) {
-                        imageLoadedListener.onImageLoaded(null, null, false);
-                        // fire and forget
-                        imageLoadedListener = null;
-                    }
+                }
+
+                @Override
+                public void onFailure(String id, Throwable throwable) {
+                    // Show Google's default pin when the image fails to
+                    // load. Without this, the marker would stay hidden,
+                    // waiting for an icon forever.
+                    isLoadingImage = false;
+                    update(true);
                 }
             };
 
@@ -216,6 +256,16 @@ public class MapMarker extends MapFeature {
     }
 
     public void doDestroy() {
+        Choreographer.getInstance().removeFrameCallback(redrawFrameCallback);
+        isRedrawScheduled = false;
+        // React deletes a marker right after removing it, in the same batch.
+        // We leave it on the map anyway: MapView's removeFeatureAt() put it
+        // in markersToSwap, and swapMarkersIfReady() calls removeFromMap() on
+        // it once the markers replacing it are shown. Removing it here would
+        // bring back the gap the swap avoids. See MarkerPhase.
+        if (phase == MarkerPhase.REMOVED_BY_REACT) {
+            return;
+        }
         MarkerManager.Collection collection = markerCollectionRef != null
                 ? markerCollectionRef.get()
                 : null;
@@ -311,26 +361,14 @@ public class MapMarker extends MapFeature {
     }
 
     public void setTracksViewChanges(boolean tracksViewChanges) {
+        boolean wasTracking = this.tracksViewChanges;
         this.tracksViewChanges = tracksViewChanges;
-        updateTracksViewChanges();
-    }
-
-    private void updateTracksViewChanges() {
-        boolean shouldTrack = tracksViewChanges && hasCustomMarkerView && marker != null;
-        if (shouldTrack == tracksViewChangesActive) return;
-        tracksViewChangesActive = shouldTrack;
-
-        if (shouldTrack) {
-            ViewChangesTracker.getInstance().addMarker(this);
-        } else {
-            ViewChangesTracker.getInstance().removeMarker(this);
-
-            // Let it render one more time to avoid race conditions.
-            // i.e. Image onLoad ->
-            //      ViewChangesTracker may not get a chance to render ->
-            //      setState({ tracksViewChanges: false }) ->
-            //      image loaded but not rendered.
-            updateMarkerIcon();
+        // Draw changes that happened while tracking was off. Also draw one last
+        // time when it turns off. A common pattern is
+        // tracksViewChanges={!imageLoaded}, where the image's onLoad can turn
+        // tracking off before we've drawn the loaded image.
+        if (wasTracking != tracksViewChanges) {
+            redraw();
         }
     }
 
@@ -338,23 +376,65 @@ public class MapMarker extends MapFeature {
         return position;
     }
 
-    public boolean updateCustomForTracking() {
-        if (!tracksViewChangesActive || updated == 0) {
-            tracksViewChangesActive = false;
-            return false;
+    /**
+     * Gives Google Maps our current icon. If the marker was waiting for it,
+     * this also tells MapView that the marker is ready to show.
+     */
+    public void updateMarkerIcon() {
+        // Once React removes us, we keep our last icon until MapView takes us
+        // off the map. See requestLayout().
+        if (marker == null || phase == MarkerPhase.REMOVED_BY_REACT) return;
+
+        MarkerIcon icon = getIcon();
+        if (icon == null) {
+            // A custom view with no size has nothing to draw, so hide the
+            // marker. When the view gets a size, onLayout() or
+            // onDescendantInvalidated() redraws it and it shows up.
+            if (hasCustomMarkerView) {
+                marker.setVisible(false);
+                if (phase == MarkerPhase.READY_TO_SHOW) {
+                    phase = MarkerPhase.WAITING_FOR_ICON;
+                }
+            }
+            return;
         }
 
-        updateMarkerIcon();
-        if (updated > 0) {
-            updated--;
+        marker.setIcon(icon.descriptor);
+        iconSizePx = icon.sizePx;
+
+        if (phase == MarkerPhase.WAITING_FOR_ICON) {
+            phase = MarkerPhase.READY_TO_SHOW;
+            if (mapView != null) {
+                mapView.onMarkerIconReady();
+            } else {
+                // No MapView is coordinating a swap, so show it right away
+                show();
+            }
+        } else if (phase == MarkerPhase.SHOWN && !marker.isVisible()) {
+            // Its custom view had no size, and now it does
+            show();
         }
-        return true;
     }
 
-    public void updateMarkerIcon() {
-        if (marker == null) return;
+    /**
+     * Opens the callout. Google ignores showInfoWindow() while a marker is
+     * hidden, and new markers are hidden for a moment, so this waits until the
+     * marker is shown. For example, an app can open a callout as soon as it
+     * mounts the marker.
+     */
+    public void showCallout() {
+        if (isVisibleOnMap()) {
+            marker.showInfoWindow();
+        } else {
+            shouldShowCalloutOnShow = true;
+        }
+    }
 
-        marker.setIcon(getIcon());
+    public void hideCallout() {
+        shouldShowCalloutOnShow = false;
+        if (marker != null) {
+            marker.hideInfoWindow();
+        }
     }
 
     public LatLng interpolate(float fraction, LatLng a, LatLng b) {
@@ -409,6 +489,7 @@ public class MapMarker extends MapFeature {
             return;
         }
 
+        isLoadingImage = false;
         if (uri == null) {
             iconBitmapDescriptor = null;
             update(true);
@@ -418,6 +499,7 @@ public class MapMarker extends MapFeature {
                     .newBuilderWithSource(Uri.parse(uri))
                     .build();
 
+            isLoadingImage = true;
             ImagePipeline imagePipeline = Fresco.getImagePipeline();
             dataSource = imagePipeline.fetchDecodedImage(imageRequest, this);
             DraweeController controller = Fresco.newDraweeControllerBuilder()
@@ -469,10 +551,10 @@ public class MapMarker extends MapFeature {
         // if children are added, it means we are rendering a custom marker
         if (!(child instanceof MapCallout)) {
             hasCustomMarkerView = true;
-            updateTracksViewChanges();
             hackToHandleDraweeLifecycle(child);
         }
-        update(true);
+        // The new child hasn't been laid out yet, so wait until it has
+        redraw();
     }
     private void hackToHandleDraweeLifecycle(View child){
         if (child instanceof DraweeView<?>) {
@@ -536,22 +618,27 @@ public class MapMarker extends MapFeature {
     public void requestLayout() {
         super.requestLayout();
 
-        if (getChildCount() == 0) {
-            if (hasCustomMarkerView) {
-                hasCustomMarkerView = false;
-                clearDrawableCache();
-                updateTracksViewChanges();
-                update(true);
-            }
-        } else {
-            // custom subview
-            if (!(getChildAt(0) instanceof MapCallout)) {
-                if (updated == 0) {
-                    updated = 1;
-                    updateTracksViewChanges();
-                }
-            }
+        if (getChildCount() == 0 && hasCustomMarkerView) {
+            hasCustomMarkerView = false;
+            // When React removes a marker, it removes our custom view
+            // first. MapView then keeps the marker on the map until the
+            // markers replacing it are ready to show. Redrawing now would
+            // show Google's red default pin in the meantime, so we keep
+            // our last icon. We only switch to the default pin if React
+            // keeps the marker once this batch of UI changes finishes.
+            clearDrawableCache();
+            redraw();
         }
+    }
+
+    /**
+     * Removing one of several children doesn't call onDescendantInvalidated(),
+     * and might not change our size
+     */
+    @Override
+    public void onViewRemoved(View child) {
+        super.onViewRemoved(child);
+        redraw();
     }
 
     @Override
@@ -559,12 +646,95 @@ public class MapMarker extends MapFeature {
         return marker;
     }
 
+    /**
+     * Sets which MapView shows this marker along with other new markers, see
+     * MapView.swapMarkersIfReady(). Call this before addToMap(). Without it,
+     * the marker shows as soon as its icon is ready.
+     */
+    void setMapView(MapView mapView) {
+        this.mapView = mapView;
+    }
+
+    /**
+     * Adds the marker to the map, hidden. Until our icon is ready, Google
+     * would show its red default pin. With the new architecture, React Native
+     * usually lays out our custom view after it adds the marker to the map, so
+     * we usually don't have an icon here yet. redraw() draws it after React's
+     * batch. See MarkerPhase.
+     */
     @Override
     public void addToMap(Object collection) {
         MarkerManager.Collection markerCollection = (MarkerManager.Collection) collection;
-        marker = markerCollection.addMarker(getMarkerOptions());
+        phase = MarkerPhase.WAITING_FOR_ICON;
+        swapWaitStartMs = SystemClock.uptimeMillis();
+        marker = markerCollection.addMarker(getMarkerOptions().visible(false));
         this.markerCollectionRef = new SoftReference<>(markerCollection);
-        updateTracksViewChanges();
+        redraw();
+    }
+
+    /**
+     * MapView calls this when React removes a SHOWN marker. It stays on the
+     * map until the next swap. See MarkerPhase.
+     */
+    void onRemovedByReact() {
+        phase = MarkerPhase.REMOVED_BY_REACT;
+        swapWaitStartMs = SystemClock.uptimeMillis();
+    }
+
+    /**
+     * MapView calls this when React adds back a marker that's still on the
+     * map. React moves a marker by removing it and adding it back in one
+     * batch.
+     */
+    void onAddedBackByReact() {
+        phase = MarkerPhase.SHOWN;
+    }
+
+    /**
+     * Shows the marker. MapView calls this for READY_TO_SHOW markers, in the
+     * same frame that it takes REMOVED_BY_REACT markers off the map. See
+     * MarkerPhase.
+     */
+    void show() {
+        phase = MarkerPhase.SHOWN;
+        if (marker == null) {
+            return;
+        }
+        marker.setVisible(true);
+        if (shouldShowCalloutOnShow) {
+            shouldShowCalloutOnShow = false;
+            marker.showInfoWindow();
+        }
+    }
+
+    /**
+     * MapView calls this after the Google map behind it was recreated, which
+     * removed all of its markers. The marker goes back to OFF_MAP, so MapView
+     * can add it to the new map. See MarkerPhase.
+     */
+    void onMapRecreated() {
+        marker = null;
+        mapView = null;
+        markerCollectionRef = null;
+        phase = MarkerPhase.OFF_MAP;
+    }
+
+    @Override
+    public MarkerPhase getPhase() {
+        return phase;
+    }
+
+    @Override
+    public long getSwapWaitStartMs() {
+        return swapWaitStartMs;
+    }
+
+    /**
+     * Whether Google Maps shows the marker: it's on the map and not hidden.
+     * It's hidden until it's SHOWN, and while its custom view has no size.
+     */
+    boolean isVisibleOnMap() {
+        return marker != null && marker.isVisible();
     }
 
     @Override
@@ -575,31 +745,95 @@ public class MapMarker extends MapFeature {
         MarkerManager.Collection markerCollection = (MarkerManager.Collection) collection;
         markerCollection.remove(marker);
         marker = null;
-        updateTracksViewChanges();
+        mapView = null;
+        phase = MarkerPhase.OFF_MAP;
     }
 
-    private BitmapDescriptor getIcon() {
-        if (hasCustomMarkerView) {
+    /**
+     * How far Google's default pin reaches from its anchor, in dp. It's about
+     * 27×43dp, so this is a little more than its height.
+     */
+    private static final float DEFAULT_PIN_REACH_DP = 48;
+
+    /** An icon for Google Maps, and its size. See `iconSizePx`. */
+    private static class MarkerIcon {
+        final BitmapDescriptor descriptor;
+        @Nullable
+        final Size sizePx;
+
+        MarkerIcon(BitmapDescriptor descriptor, @Nullable Size sizePx) {
+            this.descriptor = descriptor;
+            this.sizePx = sizePx;
+        }
+    }
+
+    /**
+     * Returns the icon this marker should have now, or null when there's
+     * nothing to show yet:
+     * - Our custom view has no size, e.g. before it's laid out
+     * - The `image` prop is still loading. We don't show Google's default pin
+     *   in the meantime.
+     */
+    @Nullable
+    private MarkerIcon getIcon() {
+        Size viewSize = hasCustomMarkerView ? getSnapshotSize() : null;
+        if (viewSize != null && viewSize.getWidth() > 0 && viewSize.getHeight() > 0) {
             // creating a bitmap from an arbitrary view
+            Bitmap viewBitmap = createDrawable(viewSize);
             if (iconBitmapDescriptor != null) {
-                Bitmap viewBitmap = createDrawable();
                 int width = Math.max(iconBitmap.getWidth(), viewBitmap.getWidth());
                 int height = Math.max(iconBitmap.getHeight(), viewBitmap.getHeight());
                 Bitmap combinedBitmap = Bitmap.createBitmap(width, height, iconBitmap.getConfig());
                 Canvas canvas = new Canvas(combinedBitmap);
                 canvas.drawBitmap(iconBitmap, 0, 0, null);
                 canvas.drawBitmap(viewBitmap, 0, 0, null);
-                return BitmapDescriptorFactory.fromBitmap(combinedBitmap);
-            } else {
-                return BitmapDescriptorFactory.fromBitmap(createDrawable());
+                return new MarkerIcon(
+                        BitmapDescriptorFactory.fromBitmap(combinedBitmap),
+                        new Size(width, height));
             }
+            return new MarkerIcon(BitmapDescriptorFactory.fromBitmap(viewBitmap), viewSize);
         } else if (iconBitmapDescriptor != null) {
             // use local image as a marker
-            return iconBitmapDescriptor;
+            return new MarkerIcon(
+                    iconBitmapDescriptor,
+                    iconBitmap != null
+                            ? new Size(iconBitmap.getWidth(), iconBitmap.getHeight())
+                            : null);
+        } else if (hasCustomMarkerView || isLoadingImage) {
+            return null;
         } else {
             // render the default marker pin
-            return BitmapDescriptorFactory.defaultMarker(this.markerHue);
+            return new MarkerIcon(BitmapDescriptorFactory.defaultMarker(this.markerHue), null);
         }
+    }
+
+    /**
+     * Where this marker's icon sits on screen, in map view pixels. MapView
+     * uses this to decide which marker a tap hit. Only call this when
+     * isVisibleOnMap() is true.
+     */
+    MarkerHitTest.IconArea getIconArea(Projection projection) {
+        Point anchorPoint = projection.toScreenLocation(marker.getPosition());
+        if (iconSizePx == null) {
+            // Google doesn't tell us how big its default pin is
+            float reach = DEFAULT_PIN_REACH_DP * getResources().getDisplayMetrics().density;
+            return MarkerHitTest.IconArea.approximate(anchorPoint.x, anchorPoint.y, reach);
+        }
+        int width = iconSizePx.getWidth();
+        int height = iconSizePx.getHeight();
+        if (flat || rotation != 0) {
+            // The icon isn't an upright rectangle, but it can't reach further
+            // from its anchor than its diagonal
+            return MarkerHitTest.IconArea.approximate(
+                    anchorPoint.x, anchorPoint.y, (float) Math.hypot(width, height));
+        }
+        // Google's default anchor is the bottom middle of the icon:
+        // https://developers.google.com/android/reference/com/google/android/gms/maps/model/MarkerOptions#anchor(float,%20float)
+        float effectiveAnchorX = anchorIsSet ? anchorX : 0.5f;
+        float effectiveAnchorY = anchorIsSet ? anchorY : 1.0f;
+        float left = anchorPoint.x - effectiveAnchorX * width;
+        float top = anchorPoint.y - effectiveAnchorY * height;
+        return MarkerHitTest.IconArea.exact(left, top, left + width, top + height);
     }
 
     private MarkerOptions fillMarkerOptions(MarkerOptions options) {
@@ -613,7 +847,6 @@ public class MapMarker extends MapFeature {
         options.draggable(draggable);
         options.zIndex(zIndex);
         options.alpha(opacity);
-        options.icon(getIcon());
         return options;
     }
 
@@ -636,25 +869,15 @@ public class MapMarker extends MapFeature {
         } else {
             marker.setInfoWindowAnchor(0.5f, 0);
         }
-        updated += 1;
     }
 
     public void update(int width, int height) {
         this.width = width;
         this.height = height;
-        updated += 1;
-        updateTracksViewChanges();
         clearDrawableCache();
-        update(true);
-    }
-
-    public void redraw() {
-        new Handler(Looper.getMainLooper()).post(new Runnable() {
-            @Override
-            public void run() {
-                updateMarkerIcon();
-            }
-        });
+        // Our children might not be laid out at their new size yet, so wait
+        // until they are
+        redraw();
     }
 
     private Bitmap mLastBitmapCreated = null;
@@ -679,30 +902,26 @@ public class MapMarker extends MapFeature {
         mLastBitmapCreated = null;
     }
 
-    private Bitmap createDrawable() {
-        int width = this.width <= 0 ? 100 : this.width;
-        int height = this.height <= 0 ? 100 : this.height;
-
+    /**
+     * The size of the bitmap we draw our custom view into. Either side is 0
+     * before we're laid out.
+     */
+    private Size getSnapshotSize() {
         // Bitmap must cover laid-out custom-marker subtree; Yoga box alone can be too small (Fabric).
-        if (hasCustomMarkerView) {
-            int[] expanded = new int[] { width, height };
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i);
-                if (child instanceof MapCallout) {
-                    continue;
-                }
-                expandSnapshotSizeFromSubtree(child, child.getLeft(), child.getTop(), expanded);
+        int[] expanded = new int[] { width, height };
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (child instanceof MapCallout) {
+                continue;
             }
-            width = expanded[0];
-            height = expanded[1];
+            expandSnapshotSizeFromSubtree(child, child.getLeft(), child.getTop(), expanded);
         }
+        return new Size(expanded[0], expanded[1]);
+    }
 
-        if (width <= 0) {
-            width = 100;
-        }
-        if (height <= 0) {
-            height = 100;
-        }
+    private Bitmap createDrawable(Size size) {
+        int width = size.getWidth();
+        int height = size.getHeight();
 
         // Do not create the doublebuffer-bitmap each time. reuse it to save memory.
         Bitmap bitmap = mLastBitmapCreated;
@@ -796,26 +1015,6 @@ public class MapMarker extends MapFeature {
                 getContext().getPackageName());
     }
 
-    public boolean isLoadingImage() {
-        return loadingImage;
-    }
-
-    public ImageManager.OnImageLoadedListener getImageLoadedListener() {
-        return imageLoadedListener;
-    }
-
-    public void setImageLoadedListener(ImageManager.OnImageLoadedListener imageLoadedListener) {
-        this.imageLoadedListener = imageLoadedListener;
-    }
-
-    public void setUpdated(boolean updated) {
-        if (updated) {
-            this.updated += 1;
-        } else {
-            this.updated = 0;
-        }
-    }
-
     @FunctionalInterface
     public interface EventCreator<T extends Event> {
         T create(int surfaceId, int viewId, WritableMap payload);
@@ -859,7 +1058,79 @@ public class MapMarker extends MapFeature {
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
-        this.height = b - t;
-        this.width = r - l;
+        int newWidth = r - l;
+        int newHeight = b - t;
+        if (newWidth == width && newHeight == height) {
+            return;
+        }
+        update(newWidth, newHeight);
+    }
+
+    /**
+     * Called when a child changes how it looks, e.g. React sets a new
+     * background color or text on it, or an image finishes loading. With
+     * tracksViewChanges={true}, this is how we know when to redraw. With
+     * tracksViewChanges={false}, changes inside our custom view don't redraw
+     * the marker. The exception is a marker that's still hidden because its
+     * view had no size, since the child might have grown.
+     *
+     * Android only calls this from Android 8 (API 26). On Android 7, apps have
+     * to call redraw() after such a change.
+     */
+    @Override
+    public void onDescendantInvalidated(@NonNull View child, @NonNull View target) {
+        super.onDescendantInvalidated(child, target);
+        if (tracksViewChanges || !isVisibleOnMap()) {
+            redraw();
+        }
+    }
+
+    private boolean isRedrawScheduled = false;
+
+    /**
+     * Updates the marker's icon once, on the next frame, after React finishes
+     * this batch. With a custom view, that redraws its bitmap.
+     *
+     * When a marker changes, React gives us the change in several steps: the
+     * children's props, then layout. If we drew after each step, the map
+     * would show a bitmap with the old contents at the new size, or the new
+     * contents clipped to the old size. React applies all the steps from one
+     * render in a single batch, so waiting until the next frame puts the new
+     * size and the new contents on screen together. It also means many
+     * changes in a frame only cost one redraw.
+     *
+     * We use Choreographer instead of a pre-draw listener because our view
+     * sits in a hidden, zero-size group. Changes to it alone might not make
+     * Android draw the window, so a pre-draw listener could wait until some
+     * unrelated part of the screen changes.
+     *
+     * A child that animates changes every frame, so we redraw it at most once
+     * per frame, at the display's refresh rate.
+     */
+    public void redraw() {
+        if (isRedrawScheduled) {
+            return;
+        }
+        isRedrawScheduled = true;
+        Choreographer.getInstance().postFrameCallback(redrawFrameCallback);
+    }
+
+    private final Choreographer.FrameCallback redrawFrameCallback = frameTimeNanos -> {
+        isRedrawScheduled = false;
+        updateMarkerIcon();
+    };
+
+    /**
+     * Runs a redraw() that's waiting for the next frame right away. MapView
+     * calls this after React's batch, so all new markers have their icons
+     * before it swaps them in.
+     */
+    void flushRedraw() {
+        if (!isRedrawScheduled) {
+            return;
+        }
+        Choreographer.getInstance().removeFrameCallback(redrawFrameCallback);
+        isRedrawScheduled = false;
+        updateMarkerIcon();
     }
 }
