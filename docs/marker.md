@@ -91,3 +91,15 @@ Displaying a large number of custom markers can have a negative performance impa
 With Google Maps on Android, a marker only redraws when something inside it changes, so you can usually leave `tracksViewChanges` on. Consider turning it off for markers with content that animates constantly, since they redraw on up to every frame. On Android 7 and older, changes inside a marker that don't change its size aren't tracked, so call `redraw` after them.
 
 With Google Maps on Android, a custom marker whose view has no size is hidden until the view gets a size.
+
+## Tap areas with Google Maps on Android
+
+A tap goes to the marker whose icon is under the finger, like with Google Maps on iOS:
+
+- The tap area is the icon plus 2dp on each side. Transparent parts of the icon count, so padding inside a custom marker makes its tap area bigger.
+- When markers overlap, the one with the highest `zIndex` gets the tap. Tapping the same spot again goes to the next marker under it.
+- A tap that misses every marker calls the map's `onPress`.
+
+There's one difference from iOS. When no icon is under the finger, small markers get a tap area of at least 32×32dp, and the closest marker gets the tap. This is a compromise: small markers stay tappable, like in earlier versions, while the tap area doesn't grow far beyond markers that are small on purpose.
+
+Default pins, `flat` markers and rotated markers use Google's own tap areas, which are bigger.

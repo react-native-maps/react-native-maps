@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Point;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -50,6 +51,7 @@ import com.facebook.react.common.MapBuilder;
 import com.facebook.react.uimanager.UIManagerHelper;
 import com.facebook.react.uimanager.events.Event;
 import com.facebook.react.uimanager.events.EventDispatcher;
+import com.google.android.gms.maps.Projection;
 import com.google.android.gms.maps.model.BitmapDescriptor;
 import com.google.android.gms.maps.model.BitmapDescriptorFactory;
 import com.google.android.gms.maps.model.LatLng;
@@ -133,6 +135,17 @@ public class MapMarker extends MapFeature implements MarkerSwapPlanner.PendingMa
     private MapView mapView;
 
     private boolean hasCustomMarkerView = false;
+    /**
+     * Size in screen pixels of the icon we last gave Google Maps. Google
+     * draws bitmap icons at 1 bitmap pixel per screen pixel, so this is the
+     * icon's size on screen.
+     *
+     * Null when we don't know the size: for the default pin, or when we only
+     * have an icon's BitmapDescriptor and not its bitmap. Tap handling falls
+     * back to Google's own hit test for those markers.
+     */
+    @Nullable
+    private Size iconSizePx = null;
     private final MapMarkerManager markerManager;
     private String imageUri;
 
@@ -372,7 +385,7 @@ public class MapMarker extends MapFeature implements MarkerSwapPlanner.PendingMa
         // off the map. See requestLayout().
         if (marker == null || phase == MarkerPhase.REMOVED_BY_REACT) return;
 
-        BitmapDescriptor icon = getIcon();
+        MarkerIcon icon = getIcon();
         if (icon == null) {
             // A custom view with no size has nothing to draw, so hide the
             // marker. When the view gets a size, onLayout() or
@@ -386,7 +399,8 @@ public class MapMarker extends MapFeature implements MarkerSwapPlanner.PendingMa
             return;
         }
 
-        marker.setIcon(icon);
+        marker.setIcon(icon.descriptor);
+        iconSizePx = icon.sizePx;
 
         if (phase == MarkerPhase.WAITING_FOR_ICON) {
             phase = MarkerPhase.READY_TO_SHOW;
@@ -736,6 +750,24 @@ public class MapMarker extends MapFeature implements MarkerSwapPlanner.PendingMa
     }
 
     /**
+     * How far Google's default pin reaches from its anchor, in dp. It's about
+     * 27×43dp, so this is a little more than its height.
+     */
+    private static final float DEFAULT_PIN_REACH_DP = 48;
+
+    /** An icon for Google Maps, and its size. See `iconSizePx`. */
+    private static class MarkerIcon {
+        final BitmapDescriptor descriptor;
+        @Nullable
+        final Size sizePx;
+
+        MarkerIcon(BitmapDescriptor descriptor, @Nullable Size sizePx) {
+            this.descriptor = descriptor;
+            this.sizePx = sizePx;
+        }
+    }
+
+    /**
      * Returns the icon this marker should have now, or null when there's
      * nothing to show yet:
      * - Our custom view has no size, e.g. before it's laid out
@@ -743,7 +775,7 @@ public class MapMarker extends MapFeature implements MarkerSwapPlanner.PendingMa
      *   in the meantime.
      */
     @Nullable
-    private BitmapDescriptor getIcon() {
+    private MarkerIcon getIcon() {
         Size viewSize = hasCustomMarkerView ? getSnapshotSize() : null;
         if (viewSize != null && viewSize.getWidth() > 0 && viewSize.getHeight() > 0) {
             // creating a bitmap from an arbitrary view
@@ -755,18 +787,53 @@ public class MapMarker extends MapFeature implements MarkerSwapPlanner.PendingMa
                 Canvas canvas = new Canvas(combinedBitmap);
                 canvas.drawBitmap(iconBitmap, 0, 0, null);
                 canvas.drawBitmap(viewBitmap, 0, 0, null);
-                return BitmapDescriptorFactory.fromBitmap(combinedBitmap);
+                return new MarkerIcon(
+                        BitmapDescriptorFactory.fromBitmap(combinedBitmap),
+                        new Size(width, height));
             }
-            return BitmapDescriptorFactory.fromBitmap(viewBitmap);
+            return new MarkerIcon(BitmapDescriptorFactory.fromBitmap(viewBitmap), viewSize);
         } else if (iconBitmapDescriptor != null) {
             // use local image as a marker
-            return iconBitmapDescriptor;
+            return new MarkerIcon(
+                    iconBitmapDescriptor,
+                    iconBitmap != null
+                            ? new Size(iconBitmap.getWidth(), iconBitmap.getHeight())
+                            : null);
         } else if (hasCustomMarkerView || isLoadingImage) {
             return null;
         } else {
             // render the default marker pin
-            return BitmapDescriptorFactory.defaultMarker(this.markerHue);
+            return new MarkerIcon(BitmapDescriptorFactory.defaultMarker(this.markerHue), null);
         }
+    }
+
+    /**
+     * Where this marker's icon sits on screen, in map view pixels. MapView
+     * uses this to decide which marker a tap hit. Only call this when
+     * isVisibleOnMap() is true.
+     */
+    MarkerHitTest.IconArea getIconArea(Projection projection) {
+        Point anchorPoint = projection.toScreenLocation(marker.getPosition());
+        if (iconSizePx == null) {
+            // Google doesn't tell us how big its default pin is
+            float reach = DEFAULT_PIN_REACH_DP * getResources().getDisplayMetrics().density;
+            return MarkerHitTest.IconArea.approximate(anchorPoint.x, anchorPoint.y, reach);
+        }
+        int width = iconSizePx.getWidth();
+        int height = iconSizePx.getHeight();
+        if (flat || rotation != 0) {
+            // The icon isn't an upright rectangle, but it can't reach further
+            // from its anchor than its diagonal
+            return MarkerHitTest.IconArea.approximate(
+                    anchorPoint.x, anchorPoint.y, (float) Math.hypot(width, height));
+        }
+        // Google's default anchor is the bottom middle of the icon:
+        // https://developers.google.com/android/reference/com/google/android/gms/maps/model/MarkerOptions#anchor(float,%20float)
+        float effectiveAnchorX = anchorIsSet ? anchorX : 0.5f;
+        float effectiveAnchorY = anchorIsSet ? anchorY : 1.0f;
+        float left = anchorPoint.x - effectiveAnchorX * width;
+        float top = anchorPoint.y - effectiveAnchorY * height;
+        return MarkerHitTest.IconArea.exact(left, top, left + width, top + height);
     }
 
     private MarkerOptions fillMarkerOptions(MarkerOptions options) {

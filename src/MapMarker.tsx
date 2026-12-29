@@ -215,6 +215,9 @@ export type MapMarkerProps = ViewProps & {
   /**
    * Callback that is called when the marker is tapped by the user.
    *
+   * With Google Maps on Android, the tap area is the marker's icon, or at least
+   * 32×32dp when no other marker's icon is under the finger.
+   *
    * @platform iOS: Supported
    * @platform Android: Supported
    */
