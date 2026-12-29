@@ -199,6 +199,10 @@ export interface MarkerFabricNativeProps extends ViewProps {
    * Sets whether this marker should track view changes.
    * It's recommended to turn it off whenever it's possible to improve custom marker performance.
    *
+   * With Google Maps on Android, a marker only redraws when something inside
+   * it changes, so you can usually leave this on. Consider turning it off for
+   * markers with content that animates constantly.
+   *
    * @default true
    * @platform iOS: Google Maps only
    * @platform Android: Supported
