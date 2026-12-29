@@ -45,7 +45,23 @@
 
 - (void)showCalloutView;
 - (void)hideCalloutView;
+/** Shows the current state of our views, even with tracksViewChanges={false} */
 - (void)redraw;
+/**
+ * Redraws at the end of this Fabric mounting transaction, even with
+ * tracksViewChanges={false}. Call it when the old icon is no longer usable,
+ * e.g. because Fabric resized the marker.
+ */
+- (void)setNeedsRedraw;
+/**
+ * Call at the end of each Fabric mounting transaction. Redraws if needed, e.g.
+ * when the transaction changed one of our views.
+ *
+ * changedViewTags has the React tags of the views the transaction updated,
+ * and of the parents it added views to or removed views from. It only matters
+ * with tracksViewChanges={true}.
+ */
+- (void)redrawIfNeededAfterMountingTransaction:(NSSet<NSNumber *> *)changedViewTags;
 - (UIView *)markerInfoContents;
 - (UIView *)markerInfoWindow;
 - (void)didTapInfoWindowOfMarker:(AIRGMSMarker *)marker;

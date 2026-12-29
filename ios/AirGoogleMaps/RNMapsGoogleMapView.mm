@@ -29,6 +29,7 @@
 #endif
 #import "RCTFabricComponentsPlugins.h"
 #import <React/RCTConversions.h>
+#import <React/RCTMountingTransactionObserving.h>
 #import <React/RCTUtils.h>
 #import "RCTConvert+GMSMapViewType.h"
 #if __has_include(<ReactNativeMaps/RCTConvert+AirMap.h>)
@@ -42,7 +43,7 @@
 
 using namespace facebook::react;
 
-@interface RNMapsGoogleMapView () <RCTRNMapsGoogleMapViewViewProtocol>
+@interface RNMapsGoogleMapView () <RCTRNMapsGoogleMapViewViewProtocol, RCTMountingTransactionObserving>
 @end
 
 @implementation RNMapsGoogleMapView {
@@ -494,6 +495,41 @@ using namespace facebook::react;
         }
     }
 }
+
+/**
+ * Fabric calls this after every transaction in our surface. We let markers
+ * redraw once if this transaction changed them, instead of Google re-rendering
+ * them every frame. Each marker decides whether it needs to, e.g. based on
+ * tracksViewChanges.
+ */
+- (void)mountingTransactionDidMount:(const MountingTransaction &)transaction
+               withSurfaceTelemetry:(const SurfaceTelemetry &)surfaceTelemetry
+{
+    if (_view.markers.count == 0) return;
+
+    NSMutableSet<NSNumber *> *changedViewTags = [NSMutableSet new];
+    for (const auto &mutation : transaction.getMutations()) {
+        switch (mutation.type) {
+            case ShadowViewMutation::Update:
+                [changedViewTags addObject:@(mutation.newChildShadowView.tag)];
+                break;
+            case ShadowViewMutation::Insert:
+            case ShadowViewMutation::Remove:
+                [changedViewTags addObject:@(mutation.parentTag)];
+                break;
+            case ShadowViewMutation::Create:
+            case ShadowViewMutation::Delete:
+                // These don't change what's on screen. Views appear and
+                // disappear with Insert and Remove.
+                break;
+        }
+    }
+
+    for (AIRGoogleMapMarker *marker in _view.markers) {
+        [marker redrawIfNeededAfterMountingTransaction:changedViewTags];
+    }
+}
+
 - (void) prepareForRecycle
 {
     [super prepareForRecycle];

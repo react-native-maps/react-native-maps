@@ -853,7 +853,7 @@ id regionAsJSON(MKCoordinateRegion region) {
 - (CGRect) frameForMarker:(AIRGoogleMapMarker*) mrkView {
     CGPoint mrkAnchor = mrkView.realMarker.groundAnchor;
     CGPoint mrkPoint = [self.projection pointForCoordinate:mrkView.coordinate];
-    CGSize mrkSize = mrkView.realMarker.iconView ? mrkView.realMarker.iconView.bounds.size : CGSizeMake(20, 30);
+    CGSize mrkSize = mrkView.iconView ? mrkView.iconView.bounds.size : CGSizeMake(20, 30);
     CGRect mrkFrame = CGRectMake(mrkPoint.x, mrkPoint.y, mrkSize.width, mrkSize.height);
     mrkFrame.origin.y -= mrkAnchor.y * mrkSize.height;
     mrkFrame.origin.x -= mrkAnchor.x * mrkSize.width;
