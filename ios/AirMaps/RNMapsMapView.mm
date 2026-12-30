@@ -62,7 +62,7 @@ using namespace facebook::react;
     NSDictionary* regionDic = [RCTConvert dictonaryFromString:regionJSON];
     MKCoordinateRegion region = [RCTConvert MKCoordinateRegion:regionDic];
     Boolean animated = duration == 0 ? NO :YES;
-    _view.ignoreRegionChanges = animated;
+    _view.ignoreContinuousRegionChanges = animated;
     [_view setRegion:region animated:animated];
 }
 - (void)setCamera:(NSString *)cameraJSON{
@@ -74,8 +74,8 @@ using namespace facebook::react;
 - (void)animateCamera:(NSString *)cameraJSON duration:(NSInteger)duration{
     NSDictionary* cameraDic = [RCTConvert dictonaryFromString:cameraJSON];
     MKMapCamera *camera = [RCTConvert MKMapCameraWithDefaults:cameraDic existingCamera:[_view camera]];
-    // don't emit region change events when we are setting the camera
-    _view.ignoreRegionChanges = YES;
+    // don't emit continuous region change events when we are setting the camera
+    _view.ignoreContinuousRegionChanges = YES;
     [_view setCamera:camera animated:YES];
 }
 
