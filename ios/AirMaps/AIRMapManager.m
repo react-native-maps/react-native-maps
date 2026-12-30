@@ -956,6 +956,7 @@ static int kDragCenterContext;
     mapView.pendingSpan = mapView.region.span;
     // reset original state (checkout setCamera / region animated)
     mapView.ignoreRegionChanges = NO;
+    mapView.ignoreContinuousRegionChanges = NO;
 }
 
 - (void)mapViewWillStartRenderingMap:(AIRMap *)mapView
@@ -971,6 +972,7 @@ static int kDragCenterContext;
 {
     [mapView finishLoading];
     mapView.ignoreRegionChanges = NO;
+    mapView.ignoreContinuousRegionChanges = NO;
 }
 
 #pragma mark Private
@@ -1006,6 +1008,9 @@ static int kDragCenterContext;
 
 - (void)_emitRegionChangeEvent:(AIRMap *)mapView continuous:(BOOL)continuous
 {
+    if (continuous && mapView.ignoreContinuousRegionChanges) {
+        return;
+    }
     if (!mapView.ignoreRegionChanges && mapView.onRegionChange) {
         MKCoordinateRegion region = mapView.region;
         if (!CLLocationCoordinate2DIsValid(region.center)) {

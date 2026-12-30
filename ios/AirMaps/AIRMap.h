@@ -58,6 +58,8 @@ extern const NSInteger AIRMapMaxZoomLevel;
 
 
 @property (nonatomic, assign) BOOL ignoreRegionChanges;
+// Set while a camera command moves the map: skips onRegionChange, but not onRegionChangeComplete.
+@property (nonatomic, assign) BOOL ignoreContinuousRegionChanges;
 
 @property (nonatomic, copy) RCTDirectEventBlock onMapReady;
 @property (nonatomic, copy) RCTDirectEventBlock onRegionChangeStart;
