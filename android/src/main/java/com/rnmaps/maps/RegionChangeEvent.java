@@ -36,7 +36,9 @@ public class RegionChangeEvent extends Event<RegionChangeEvent> {
     region.putDouble("latitude", center.latitude);
     region.putDouble("longitude", center.longitude);
     region.putDouble("latitudeDelta", bounds.northeast.latitude - bounds.southwest.latitude);
-    region.putDouble("longitudeDelta", bounds.northeast.longitude - bounds.southwest.longitude);
+    double longitudeDelta = bounds.northeast.longitude - bounds.southwest.longitude;
+    // The east edge is west of the west edge when the map crosses the 180° meridian.
+    region.putDouble("longitudeDelta", longitudeDelta < 0 ? longitudeDelta + 360 : longitudeDelta);
     event.putMap("region", region);
     event.putBoolean("isGesture", isGesture);
 
