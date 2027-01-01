@@ -33,6 +33,8 @@
 
 using namespace facebook::react;
 
+static const NSTimeInterval kResizeRedrawDelay = 0.05;
+
 @interface RNMapsGoogleMarkerView () <RCTRNMapsGoogleMarkerViewProtocol>
 @end
 
@@ -48,6 +50,7 @@ using namespace facebook::react;
 - (void)prepareForRecycle
 {
     [super prepareForRecycle];
+    [self cancelPendingRedraw];
     _view = nil;
     _legacyMarkerManager = nil;
 }
@@ -282,9 +285,27 @@ using namespace facebook::react;
     if (CGRectIsEmpty(bounds) || CGRectEqualToRect(_view.iconView.frame, bounds)) {
         return;
     }
+    BOOL isFirstLayout = CGRectIsEmpty(_view.iconView.frame);
     _view.frame = bounds;
     _view.iconView.frame = bounds;
-    [_view redraw];
+    [self cancelPendingRedraw];
+    if (isFirstLayout) {
+        [_view redraw];
+        return;
+    }
+    // GMS picks up a new iconView size a frame late: a snapshot taken now would paint the new
+    // content into an image of the old size, so the marker is cut off or out of place. It can
+    // also drop a snapshot requested within ~2 frames of another one, such as a redraw() from
+    // JS for the same change, so leave a little more time than that.
+    [self performSelector:@selector(redraw)
+               withObject:nil
+               afterDelay:kResizeRedrawDelay
+                  inModes:@[NSRunLoopCommonModes]];
+}
+
+- (void)cancelPendingRedraw
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(redraw) object:nil];
 }
 
 - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &)oldProps
