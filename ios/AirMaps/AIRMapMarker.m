@@ -22,6 +22,30 @@ NSInteger const AIR_CALLOUT_OPEN_ZINDEX_BASELINE = 999;
 @implementation AIREmptyCalloutBackgroundView
 @end
 
+// MapKit sets the zPosition of every annotation view whenever the map draws or
+// one of the views gets new bounds. This layer ignores that and keeps the
+// zPosition of the marker. Undoing each change from an observer is much slower.
+@interface AIRMapMarkerLayer : CALayer
+@property (nonatomic, assign) CGFloat markerZPosition;
+@end
+
+@implementation AIRMapMarkerLayer
+
+@synthesize markerZPosition = _markerZPosition;
+
+- (void)setMarkerZPosition:(CGFloat)markerZPosition {
+    _markerZPosition = markerZPosition;
+    self.zPosition = markerZPosition;
+}
+
+- (void)setZPosition:(CGFloat)zPosition {
+    if (self.zPosition != _markerZPosition) {
+        [super setZPosition:_markerZPosition];
+    }
+}
+
+@end
+
 @implementation AIRMapMarker {
     BOOL _hasSetCalloutOffset;
     RCTImageLoaderCancellationBlock _reloadImageCancellationBlock;
@@ -39,12 +63,8 @@ NSInteger const AIR_CALLOUT_OPEN_ZINDEX_BASELINE = 999;
     BOOL _isAnimating;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        [self.layer addObserver:self forKeyPath:@"zPosition" options:NSKeyValueObservingOptionNew context:nil];
-    }
-    return self;
++ (Class)layerClass {
+    return [AIRMapMarkerLayer class];
 }
 
 - (void)reactSetFrame:(CGRect)frame
@@ -402,22 +422,13 @@ NSInteger const AIR_CALLOUT_OPEN_ZINDEX_BASELINE = 999;
 {
     _zIndexBeforeOpen = zIndex;
     _zIndex = _calloutIsOpen ? zIndex + AIR_CALLOUT_OPEN_ZINDEX_BASELINE : zIndex;
-    self.layer.zPosition = zIndex;
+    ((AIRMapMarkerLayer *)self.layer).markerZPosition = _zIndex;
 }
 
 - (BOOL)isSelected {
     return _isPreselected || [super isSelected];
 }
 
-- (void)dealloc {
-    [self.layer removeObserver:self forKeyPath:@"zPosition"];
-}
-
-- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
-    if ([keyPath isEqualToString:@"zPosition"]) {
-        self.layer.zPosition = _zIndex;
-    }
-}
 - (void)layoutSubviews
 {
     [super layoutSubviews];
